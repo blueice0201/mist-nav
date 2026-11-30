@@ -1,0 +1,150 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { existsSync, mkdtempSync, readFileSync, readdirSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { randomUUID } from "node:crypto";
+import { MEMO_FILE_LIMIT, MEMO_TOTAL_LIMIT, memoFileError, memoMedia, memoMimeType } from "../src/lib/memo";
+
+test("memo file limits include exact boundaries and safe preview types", () => {
+  const item = (size: number) => ({ name: "test.bin", size });
+  assert.equal(memoFileError([item(MEMO_FILE_LIMIT), item(MEMO_FILE_LIMIT)]), null);
+  assert.match(memoFileError([item(MEMO_FILE_LIMIT + 1)])!, /50MB/);
+  assert.match(memoFileError([item(MEMO_FILE_LIMIT), item(MEMO_FILE_LIMIT), item(1)])!, /100MB/);
+  assert.equal(MEMO_TOTAL_LIMIT, 2 * MEMO_FILE_LIMIT);
+  assert.equal(memoMedia("image/png"), "image");
+  assert.equal(memoMedia("video/mp4"), "video");
+  assert.equal(memoMedia("image/svg+xml"), "file");
+  assert.equal(memoMedia("text/html"), "file");
+});
+
+test("memo previews recognize MIME parameters, generic upload types and extensionless media", () => {
+  assert.equal(memoMedia(' Video/WebM; codecs="vp8,opus" '), "video");
+  assert.equal(memoMedia("image/JPG"), "image");
+  assert.equal(memoMedia("", "照片.JPG"), "image");
+  assert.equal(memoMedia("application/octet-stream", "演示.MP4"), "video");
+  assert.equal(memoMimeType("", "无扩展名", new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])), "image/png");
+  assert.equal(memoMimeType("application/octet-stream", "0fbb", new Uint8Array([0x1a, 0x45, 0xdf, 0xa3])), "video/webm");
+  assert.equal(memoMimeType("", "clip", new Uint8Array([0, 0, 0, 24, 102, 116, 121, 112, 105, 115, 111, 109])), "video/mp4");
+  assert.equal(memoMedia("text/html", "photo.png"), "file");
+  assert.equal(memoMedia("", "photo.svg"), "file");
+  assert.equal(memoMimeType("", "not-media", new TextEncoder().encode("<html>not an image</html>")), "application/octet-stream");
+});
+
+test("memo storage isolates owners, persists files with integer IDs and atomically enforces quotas", async () => {
+  const directory = mkdtempSync(join(tmpdir(), "mist-memo-test-"));
+  process.env.DATABASE_PATH = join(directory, "vault.db");
+  process.env.ATTACHMENTS_PATH = join(directory, "uploads");
+  const { register, sessionFor } = await import("../src/server/auth");
+  const { db } = await import("../src/server/db");
+  const { attachments } = await import("../src/server/schema");
+  const { getMemo, saveMemo, deleteMemo, getMemoAttachment } = await import("../src/server/memo");
+  const { attachmentPath, writeAttachmentFile } = await import("../src/server/attachment-storage");
+  const { eq } = await import("drizzle-orm");
+  const account = { username: "admin", password: "memo-test-password-123", spaceName: "My space", spaceIcon: "mist", spaceDescription: "" };
+  const admin = sessionFor(await register(account, true))!.userId;
+  // A second owner need not have a live session for repository authorization checks.
+  const { users } = await import("../src/server/schema");
+  const first = db().select().from(users).where(eq(users.id, admin)).get()!;
+  const other = db().insert(users).values({ ...first, id: undefined, username: "other" }).returning({ id: users.id }).get()!.id;
+  const unrelatedPath = writeAttachmentFile(admin, Buffer.from([7]));
+  const now = new Date();
+  const date = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, "0")}${String(now.getDate()).padStart(2, "0")}`;
+  assert.equal(unrelatedPath.split("/")[0], date);
+  const unrelatedId = db().insert(attachments).values({ userId: admin, scope: "profile", name: "avatar.png", type: "image/png", size: 1, data: unrelatedPath }).returning({ id: attachments.id }).get().id;
+  function form(text: string, revision: number, ids: (string | number)[], uploads: [string, Blob, string][] = []) {
+    const result = new FormData(); result.set("memo", JSON.stringify({ text, revision, ids }));
+    for (const [id, data, name] of uploads) result.append(id, data, name);
+    return result;
+  }
+  assert.deepEqual(getMemo(admin), { text: "", synced: false, revision: 0, attachments: [] });
+  assert.throws(() => getMemoAttachment(admin, unrelatedId), /不存在/);
+  await assert.rejects(saveMemo(admin, form("不能引用其他功能附件", 0, [unrelatedId])), /不存在/);
+  const imageUpload = randomUUID(); const videoUpload = randomUUID();
+  const content = new Uint8Array([1, 2, 3, 4]);
+  const created = await saveMemo(admin, form("临时文字", 0, [imageUpload, videoUpload], [[imageUpload, new Blob([content], { type: "image/png" }), "照片.png"], [videoUpload, new Blob([content], { type: "video/mp4" }), "录像.mp4"]]));
+  assert.equal(created.revision, 1); assert.equal(created.text, "临时文字");
+  const [imageId, videoId] = created.attachments.map((item) => item.id);
+  assert.ok(Number.isSafeInteger(imageId)); assert.equal(videoId, imageId + 1);
+  assert.deepEqual(created.uploadedIds, { [imageUpload]: imageId, [videoUpload]: videoId });
+  const imagePath = attachmentPath(getMemoAttachment(admin, imageId).data);
+  assert.deepEqual([...readFileSync(imagePath)], [...content]);
+  assert.equal(db().$client.prepare("SELECT typeof(data) AS type FROM attachments WHERE id = ?").get(imageId) && typeof getMemoAttachment(admin, imageId).data, "string");
+  assert.throws(() => attachmentPath("../../private"), /Invalid/);
+  assert.deepEqual(getMemo(other).attachments, []);
+  assert.throws(() => getMemoAttachment(other, imageId), /不存在/);
+  await assert.rejects(saveMemo(other, form("不能引用其他账号附件", 0, [imageId])), /不存在/);
+  await assert.rejects(saveMemo(admin, form("过期版本", 0, [])), /其他页面更新/);
+  assert.throws(() => deleteMemo(admin, 0), /其他页面更新/);
+  await assert.rejects(saveMemo(admin, form("x".repeat(1501), 1, [])));
+  await assert.rejects(saveMemo(admin, form("重复附件", 1, [imageId, imageId])), /重复/);
+  await assert.rejects(saveMemo(admin, form("锁定后不可保存", 1, []), () => { throw new Error("会话已锁定"); }), /锁定/);
+  assert.equal(getMemo(admin).revision, 1);
+  const changed = await saveMemo(admin, form("更新文字", 1, [videoId]));
+  assert.equal(changed.revision, 2); assert.equal(changed.attachments.length, 1);
+  assert.throws(() => getMemoAttachment(admin, imageId), /不存在/);
+  assert.equal(existsSync(imagePath), false);
+  // An insertion failure after writing files must roll back metadata and clean new files.
+  const storageFiles = () => readdirSync(process.env.ATTACHMENTS_PATH!, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile()).map((entry) => entry.name).sort();
+  const beforeFiles = storageFiles();
+  const { setStorageQuota, listAdmin } = await import("../src/server/admin");
+  const memoUsage = () => (listAdmin(admin, "users", { q: "admin", page: 1 }).items[0] as { storageUsedBytes: number }).storageUsedBytes;
+  assert.equal(memoUsage(), Buffer.byteLength(changed.text) + content.byteLength, "Unrelated attachment scopes do not count");
+  setStorageQuota(admin, admin, 0);
+  await assert.rejects(saveMemo(admin, form("更新文字！", 2, [videoId])), { status: 413, code: "STORAGE_QUOTA_EXCEEDED" });
+  assert.equal(getMemo(admin).revision, 2);
+  assert.equal(memoUsage(), Buffer.byteLength(changed.text) + content.byteLength);
+  assert.deepEqual(storageFiles(), beforeFiles);
+  setStorageQuota(admin, admin, 1);
+  // Test a different owner's exact byte limit with UTF-8 text in the same save.
+  setStorageQuota(admin, other, 1);
+  const boundaryUpload = randomUUID();
+  const boundary = new Blob([new Uint8Array(1024 * 1024 - 6)]);
+  const atLimit = await saveMemo(other, form("中文", 0, [boundaryUpload], [[boundaryUpload, boundary, "boundary.bin"]]));
+  const boundaryId = atLimit.attachments[0].id;
+  await assert.rejects(saveMemo(other, form("中文a", 1, [boundaryId])), { status: 413, code: "STORAGE_QUOTA_EXCEEDED" });
+  setStorageQuota(admin, other, 0);
+  await saveMemo(other, form("文", 1, [boundaryId])); // Net decrease is allowed even while still over quota.
+  assert.equal(getMemo(other).text, "文");
+  assert.equal(getMemoAttachment(other, boundaryId).size, boundary.size);
+  deleteMemo(other, 2);
+  assert.deepEqual(storageFiles(), beforeFiles);
+  db().$client.exec("CREATE TRIGGER reject_memo_upload BEFORE INSERT ON attachments WHEN NEW.name = 'reject.txt' BEGIN SELECT RAISE(ABORT, 'Rejected upload'); END;");
+  const rejected = randomUUID();
+  await assert.rejects(saveMemo(admin, form("事务回滚", 2, [rejected], [[rejected, new Blob(["failed"]), "reject.txt"]])), /Rejected upload/);
+  db().$client.exec("DROP TRIGGER reject_memo_upload;");
+  assert.equal(memoUsage(), Buffer.byteLength(changed.text) + content.byteLength);
+  assert.deepEqual(storageFiles(), beforeFiles);
+  assert.equal(getMemo(admin).revision, 2);
+  assert.ok(existsSync(attachmentPath(getMemoAttachment(admin, videoId).data)));
+  // Use synthetic metadata for the aggregate limit without allocating 100MB in a unit test.
+  db().update(attachments).set({ size: MEMO_FILE_LIMIT }).where(eq(attachments.id, videoId)).run();
+  const largePath = writeAttachmentFile(admin, Buffer.from([0]));
+  const largeId = db().insert(attachments).values({ userId: admin, name: "large.bin", type: "application/octet-stream", size: MEMO_FILE_LIMIT, position: 1, data: largePath }).returning({ id: attachments.id }).get().id;
+  const extra = randomUUID();
+  await assert.rejects(saveMemo(admin, form("超额不能写入", 2, [videoId, largeId, extra], [[extra, new Blob(["x"]), "extra.txt"]])), /100MB/);
+  assert.equal(getMemo(admin).revision, 2); assert.equal(getMemo(admin).text, "更新文字");
+  assert.equal(getMemo(admin).attachments.length, 2);
+  assert.equal(getMemo(admin).attachments.some((item) => item.name === "extra.txt"), false);
+  const videoPath = attachmentPath(getMemoAttachment(admin, videoId).data);
+  const removed = deleteMemo(admin, 2);
+  assert.deepEqual(removed, { text: "", synced: false, revision: 3, attachments: [] });
+  assert.throws(() => getMemoAttachment(admin, videoId), /不存在/);
+  assert.equal(existsSync(videoPath), false); assert.equal(existsSync(attachmentPath(largePath)), false);
+  assert.ok(existsSync(attachmentPath(unrelatedPath)));
+  assert.ok(db().select().from(attachments).where(eq(attachments.id, unrelatedId)).get(), "Disabling memo sync must retain uploads belonging to other features");
+  const again = await saveMemo(admin, form("再次同步", 3, []));
+  assert.equal(again.revision, 4); assert.equal(again.synced, true);
+
+  const globalDb = globalThis as typeof globalThis & { mistDbVersion?: number };
+  globalDb.mistDbVersion = 0;
+  assert.equal(getMemo(admin).text, "再次同步");
+  assert.equal(memoUsage(), Buffer.byteLength("再次同步"));
+  const added = randomUUID();
+  const fresh = await saveMemo(admin, form("新增", 4, [added], [[added, new Blob(["new"]), "new.txt"]]));
+  assert.ok(fresh.attachments[0].id > largeId);
+  assert.equal(memoUsage(), Buffer.byteLength("新增") + 3);
+  deleteMemo(admin, fresh.revision);
+  assert.equal(memoUsage(), 0);
+  db().$client.close();
+});

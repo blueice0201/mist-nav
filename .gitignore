@@ -1,0 +1,50 @@
+# Dependencies
+node_modules/
+
+# Next.js / build output
+.next/
+.open-next/
+.test-build/
+.jobs/
+out/
+dist/
+.vercel/
+
+# Local tools and caches
+.idea/
+.wrangler/
+.npm-cache/
+.cache/
+coverage/
+playwright-report/
+test-results/
+*.tsbuildinfo
+
+# Local data, secrets, logs, and temporary files
+/data/
+.env*
+!.env.example
+.dev.vars
+*.log
+*.tmp
+*.temp
+*.bak
+*.bak-*
+*.db
+*.db-*
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.orig
+*.rej
+*~
+
+# OS/editor metadata
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+
+# Local Cloudflare deployment config (contains environment resource IDs)
+wrangler.jsonc
+

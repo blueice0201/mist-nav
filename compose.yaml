@@ -1,0 +1,11 @@
+services:
+  mist-nav:
+    build: .
+    image: ghcr.io/blueice0201/mist-nav:latest
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:3000:3000"
+    environment:
+      COOKIE_SECURE: ${COOKIE_SECURE:-false}
+    volumes:
+      - ${MIST_DATA_PATH:-~/mist-data}:/app/data
