@@ -6,7 +6,7 @@ export const monitorTaskNames = ["certificates", "sites", "note-links"] as const
 export type MonitorTask = (typeof monitorTaskNames)[number];
 
 export function monitorTasksFor(target: DeployTarget): MonitorTask[] {
-  return target === "cloudflare" ? ["certificates", "sites", "note-links"] : ["certificates", "sites", "note-links"];
+  return target === "cloudflare" ? ["sites", "note-links"] : ["certificates", "sites", "note-links"];
 }
 
 export type MonitorTaskResult = { task: MonitorTask; ok: boolean; error?: string; [key: string]: unknown };

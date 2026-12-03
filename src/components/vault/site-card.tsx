@@ -1,6 +1,6 @@
 "use client";
 import * as Popover from "@radix-ui/react-popover";
-import { useCallback, useEffect, useId, useRef, type CSSProperties, type Dispatch, type KeyboardEvent, type MouseEvent, type PointerEvent, type SetStateAction } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, type Dispatch, type KeyboardEvent, type MouseEvent, type PointerEvent, type SetStateAction } from "react";
 import { Info, KeyRound, Link2, LockKeyhole, LockKeyholeOpen, MousePointer2, Pin, PinOff, ShieldCheck } from "lucide-react";
 import { Tooltip } from "@/components/ui/tooltip";
 import { cn, domainOf } from "@/lib/utils";
@@ -12,7 +12,7 @@ import { CategoryIcon } from "./category-icon";
 import { CompactSiteTags } from "./site-tags";
 
 type SiteCardProps = {
-  site: Site; credential?: Credential; category?: Category; list: boolean; index: number; showPin: boolean; quickJump: boolean; readOnly?: boolean; accessUnlocked?: boolean;
+  site: Site; credential?: Credential; category?: Category; list: boolean; showPin: boolean; quickJump: boolean; readOnly?: boolean; accessUnlocked?: boolean;
   activeMenuId: string | null; setActiveMenuId: Dispatch<SetStateAction<string | null>>;
   onOpen: () => void; onInspect: () => void; onPin: () => void; onCredential: () => void; onVisit: (url: string, event: { preventDefault(): void }) => void;
 };
@@ -21,7 +21,7 @@ const mobileCardQuery = "(max-width: 760px)";
 const holdDuration = 500;
 const holdSlop = 10;
 
-export function SiteCard({ site, credential, category, list, index, showPin, quickJump, readOnly = false, accessUnlocked = false, activeMenuId, setActiveMenuId, onOpen, onInspect, onPin, onCredential, onVisit }: SiteCardProps) {
+export function SiteCard({ site, credential, category, list, showPin, quickJump, readOnly = false, accessUnlocked = false, activeMenuId, setActiveMenuId, onOpen, onInspect, onPin, onCredential, onVisit }: SiteCardProps) {
   const primaryLink = site.links[0];
   const domain = list && primaryLink ? domainOf(primaryLink) : "";
   const categoryName = readOnly ? "公开" : category?.name || "未分类";
@@ -37,6 +37,17 @@ export function SiteCard({ site, credential, category, list, index, showPin, qui
   const firstActionRef = useRef<HTMLButtonElement>(null);
   const hold = useRef<{ id: number; x: number; y: number; timer: number } | null>(null);
   const suppressClick = useRef(false);
+
+  // Play the entrance animation once, only on first mount. Scroll-time re-renders reuse the
+  // same DOM node, so they must not restart it (which looked like "empty, then load in").
+  useLayoutEffect(() => {
+    const el = cardRef.current;
+    if (!el) return;
+    el.setAttribute("data-entering", "");
+    // Cover the largest stagger delay (315ms) plus the 580ms animation.
+    const timer = window.setTimeout(() => el.removeAttribute("data-entering"), 1000);
+    return () => window.clearTimeout(timer);
+  }, []);
 
   useEffect(() => () => window.clearTimeout(hold.current?.timer), []);
   useEffect(() => {
@@ -141,7 +152,7 @@ export function SiteCard({ site, credential, category, list, index, showPin, qui
 
   return <Popover.Root open={actionsOpen} onOpenChange={setActionsOpen}>
     <Popover.Anchor asChild>
-      <article ref={cardRef} {...cardActions} className={cn("site-card", list ? "site-card-list" : "site-card-grid", quickJump && "site-card-quick")} style={{ "--card-delay": `${Math.min(index, 7) * 45}ms` } as CSSProperties}>
+      <article ref={cardRef} {...cardActions} className={cn("site-card", list ? "site-card-list" : "site-card-grid", quickJump && "site-card-quick")}>
         <span hidden id={descriptionId}>{[readOnly ? categoryName : `分类：${categoryName}`, domain, site.tags.length > 0 ? `标签：${site.tags.join("、")}` : ""].filter(Boolean).join("；")}</span>
         {quickJump && primaryLink ? <button type="button" className="site-card-main" aria-label={`打开 ${site.name}（新标签页）`} aria-describedby={descriptionId} onMouseDown={(event) => { if (event.button === 1) event.preventDefault(); }} onClick={openPrimary} onAuxClick={openPrimary}>{mainContent}</button> : <button type="button" className="site-card-main" onClick={onOpen} aria-label={`查看 ${site.name}`} aria-describedby={descriptionId}>{mainContent}</button>}
         {!list && <div className="site-card-status"><MonitorStatus {...site} compact /></div>}

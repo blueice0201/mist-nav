@@ -12,11 +12,11 @@ export const palettes = [
 ] as const;
 
 export type Palette = typeof palettes[number]["id"];
-export const appearanceKeys = { theme: "mist-theme", palette: "mist-palette", motion: "mist-motion", workspaceGlass: "mist-workspace-glass" } as const;
+export const appearanceKeys = { theme: "mist-theme", palette: "mist-palette", motion: "mist-motion", workspaceGlass: "mist-workspace-glass", wide: "mist-wide" } as const;
 
 export function isPalette(value: unknown): value is Palette {
   return palettes.some((palette) => palette.id === value);
 }
 
 // Only static, validated values are written before paint; no user content is embedded.
-export const appearanceScript = `(()=>{try{const r=document.documentElement,s=localStorage,k=${JSON.stringify(appearanceKeys)},p=s.getItem(k.palette);r.dataset.theme=s.getItem(k.theme)==="dark"?"dark":"light";r.dataset.palette=${JSON.stringify(palettes.map(({ id }) => id))}.includes(p)?p:"blue";r.dataset.motion=s.getItem(k.motion)==="off"?"off":"on";r.dataset.workspaceGlass=s.getItem(k.workspaceGlass)==="on"?"on":"off"}catch{}})()`;
+export const appearanceScript = `(()=>{try{const r=document.documentElement,s=localStorage,k=${JSON.stringify(appearanceKeys)},p=s.getItem(k.palette);r.dataset.theme=s.getItem(k.theme)==="dark"?"dark":"light";r.dataset.palette=${JSON.stringify(palettes.map(({ id }) => id))}.includes(p)?p:"blue";r.dataset.motion=s.getItem(k.motion)==="off"?"off":"on";r.dataset.workspaceGlass=s.getItem(k.workspaceGlass)==="on"?"on":"off";r.dataset.wide=s.getItem(k.wide)==="on"?"on":"off"}catch{}})()`;

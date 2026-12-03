@@ -41,6 +41,8 @@ export const syncNoteItem = z.object({
   body: z.string().max(500_000),
   pinned: z.boolean(),
   archived: z.boolean(),
+  title: z.string().max(120).default(""),
+  weigh: weighInput.default(0),
   attachments: z.array(z.object({
     name: z.string().trim().min(1).max(255),
     type: z.string().trim().min(1).max(200),

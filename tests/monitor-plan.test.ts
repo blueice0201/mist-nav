@@ -4,13 +4,14 @@ import Database from "better-sqlite3";
 import { LocalDatabaseAdapter } from "../src/server/db/local";
 import { pruneExpiredNoteLinks, runSiteChecks } from "../src/server/monitor-batch";
 import { runCloudflareMonitorTask } from "../src/server/cloudflare/monitor-tasks";
-import { cloudflareCertificateChecksDisabled, monitorTasksFor, runMonitorTasks } from "../src/server/monitor-plan";
+import { monitorTasksFor, runMonitorTasks } from "../src/server/monitor-plan";
 import { assertCloudflareMonitorHost } from "../src/server/cloudflare/probe-site";
 
 test("node runs three monitor tasks and cloudflare runs two", async () => {
   assert.deepEqual(monitorTasksFor("node"), ["certificates", "sites", "note-links"]);
   assert.deepEqual(monitorTasksFor("cloudflare"), ["sites", "note-links"]);
-  await assert.rejects(runCloudflareMonitorTask("certificates", {}), { message: cloudflareCertificateChecksDisabled });
+  // Cloudflare 部署不运行证书检测任务，显式调用时直接跳过而不是报错。
+  assert.deepEqual(await runCloudflareMonitorTask("certificates", {}), { checked: 0, abnormal: 0, skipped: true });
 });
 
 test("one monitor run continues after a task fails", async () => {
@@ -35,6 +36,7 @@ test("shared site and note-link tasks persist results and skip a held lock", asy
     );
     CREATE TABLE note_links (id INTEGER PRIMARY KEY, expires_at INTEGER);
     CREATE TABLE monitor_locks (name TEXT PRIMARY KEY, token TEXT NOT NULL, expires_at INTEGER NOT NULL);
+    CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
   `);
   const links = JSON.stringify(["https://example.com", "https://example.org"]);
   sqlite.prepare("INSERT INTO sites (id, links, updated_at, monitor) VALUES (1, ?, 10, 1)").run(links);
@@ -67,6 +69,7 @@ test("site checks skip disabled sites and sites checked within three days", asyn
       monitor INTEGER NOT NULL DEFAULT 0,
       status INTEGER NOT NULL DEFAULT 0, checked_at INTEGER, check_error TEXT NOT NULL DEFAULT ''
     );
+    CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
     CREATE TABLE monitor_locks (name TEXT PRIMARY KEY, token TEXT NOT NULL, expires_at INTEGER NOT NULL);
   `);
   const now = Date.UTC(2026, 0, 10);

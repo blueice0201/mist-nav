@@ -103,7 +103,7 @@ export function Dashboard({ settings, hitokoto }: { settings: SiteSettings; hito
   const [unlockedAccess, setUnlockedAccess] = useState<Set<number>>(() => new Set());
   const [accessPrompt, setAccessPrompt] = useState<{ id: number; name: string; intent: "visit"; url: string } | { id: number; name: string; intent: "detail" } | null>(null);
   const appearance = useAppearance();
-  const { dark, palette, updateAppearance } = appearance;
+  const { dark, palette, wide, updateAppearance } = appearance;
   const [today, setToday] = useState(""); const searchRef = useRef<HTMLInputElement>(null);
   const panelSearchRef = useRef<ExpandableSearchHandle>(null);
   const [mobilePanelToolsSlot, setMobilePanelToolsSlot] = useState<HTMLDivElement | null>(null);
@@ -192,7 +192,7 @@ export function Dashboard({ settings, hitokoto }: { settings: SiteSettings; hito
       setNotesOwnerId(null);
       setStatus((current) => current.user ? { ...current, user: { ...current.user, notesAccess: "disabled" } } : current);
       setFilter((current) => current === "notes" ? "all" : current);
-      toast.info("当前账号未获得随手记授权", { id: "notes-access" });
+      toast.warning("当前账号未获得随手记授权", { id: "notes-access" });
     };
     const onStorage = (event: StorageEvent) => { if (event.key === SESSION_LOCK_SIGNAL && event.newValue) resetLocked(); };
     window.addEventListener("mist:locked", onLocked); window.addEventListener("mist:notes-disabled", onNotesDisabled);
@@ -265,8 +265,9 @@ export function Dashboard({ settings, hitokoto }: { settings: SiteSettings; hito
     setSessionAction(action);
     try {
       await memoRef.current?.save();
-      // Locking already revokes the server session, clears its key and expires the cookie.
-      await api("auth/lock", { method: "POST" });
+      // 锁定只撤销会话并清密钥，浏览器上的受信任设备标记保留，下次解锁只需密码；
+      // 退出登录会清除设备标记，下次登录若开启两步验证则重新验证。
+      await api(action === "logout" ? "auth/logout" : "auth/lock", { method: "POST" });
       resetLocked(); setAuthOpen(false); setMobileOpen(false);
       toast.success(action === "logout" ? "每次再见都为下一次重逢" : "空间已锁定");
     } catch (err) { toast.error(err instanceof Error ? err.message : action === "logout" ? "退出失败，请重试" : "锁定失败，请重试"); }
@@ -305,7 +306,7 @@ export function Dashboard({ settings, hitokoto }: { settings: SiteSettings; hito
   async function pinSite(site: Site) {
     if (pinBusy.current) return;
     if (!site.pinned && data.sites.filter((item) => item.pinned).length >= MAX_PINNED_SITES) {
-      toast.error(`每个用户最多置顶 ${MAX_PINNED_SITES} 个站点，请先取消其他置顶`); return;
+      toast.warning(`每个用户最多置顶 ${MAX_PINNED_SITES} 个站点，请先取消其他置顶`); return;
     }
     pinBusy.current = true;
     try {
@@ -520,7 +521,7 @@ export function Dashboard({ settings, hitokoto }: { settings: SiteSettings; hito
       </div>
     </div>
   </>; }
-  function cards(values: Site[]) { return <div key={`${filter}-${view}-${sort}`} className={cn("site-grid", view === "list" && "site-list")}>{values.map((site, index) => <SiteCard key={site.id} activeMenuId={activeCardMenuId} setActiveMenuId={setActiveCardMenuId} readOnly={locked} showPin={!locked && showCardPins} quickJump={status.user?.siteQuickJump ?? false} index={index} site={site} category={data.categories.find((item) => item.id === site.categoryId)} credential={data.credentials.find((item) => item.id === site.credentialId)} list={view === "list"} onOpen={() => setSelectedSiteId(site.id)} onInspect={() => openSiteDetail(site)} onPin={() => pinSite(site).catch((err) => toast.error(err.message))} onCredential={() => site.credentialId ? setCredentialDialog({ credentialId: site.credentialId }) : setSelectedSiteId(site.id)} accessUnlocked={unlockedAccess.has(site.id)} onVisit={(url, event) => requestVisit(site, url, event)} />)}</div>; }
+  function cards(values: Site[]) { return <div key={`${filter}-${view}-${sort}`} className={cn("site-grid", view === "list" && "site-list")}>{values.map((site) => <SiteCard key={site.id} activeMenuId={activeCardMenuId} setActiveMenuId={setActiveCardMenuId} readOnly={locked} showPin={!locked && showCardPins} quickJump={status.user?.siteQuickJump ?? false} site={site} category={data.categories.find((item) => item.id === site.categoryId)} credential={data.credentials.find((item) => item.id === site.credentialId)} list={view === "list"} onOpen={() => setSelectedSiteId(site.id)} onInspect={() => openSiteDetail(site)} onPin={() => pinSite(site).catch((err) => toast.error(err.message))} onCredential={() => site.credentialId ? setCredentialDialog({ credentialId: site.credentialId }) : setSelectedSiteId(site.id)} accessUnlocked={unlockedAccess.has(site.id)} onVisit={(url, event) => requestVisit(site, url, event)} />)}</div>; }
 
   function categorySections() {
     const sections = [];
@@ -535,7 +536,7 @@ export function Dashboard({ settings, hitokoto }: { settings: SiteSettings; hito
 
   return <div className="app-root"><a className="skip-link" href="#workspace">跳到主内容</a><AmbientBackground />
     <div className="workspace-scroll-gutter" ref={scrollGutterRef} aria-hidden="true" />
-    <div className={cn("app-shell", sidebarCollapsed && "sidebar-collapsed")}><aside className="desktop-sidebar" id="desktop-navigation" aria-label="站点导航" ref={desktopSidebarRef}><SiteBrand settings={settings} spaceName={status.user?.spaceName} />{sidebar(sidebarCollapsed)}</aside><main className="workspace" id="workspace">
+    <div className={cn("app-shell", sidebarCollapsed && "sidebar-collapsed", wide && "wide-display")}><aside className="desktop-sidebar" id="desktop-navigation" aria-label="站点导航" ref={desktopSidebarRef}><SiteBrand settings={settings} spaceName={status.user?.spaceName} />{sidebar(sidebarCollapsed)}</aside><main className="workspace" id="workspace">
       <header className="topbar"><div className="breadcrumb"><button className="mobile-menu-button" aria-label="打开导航菜单" onClick={() => setMobileOpen(true)}><Menu size={21} /></button><span className="breadcrumb-home" aria-busy={loading}><Globe2 size={14} />{loading ? <span className="dashboard-placeholder breadcrumb-placeholder" aria-hidden="true" /> : <span className="dashboard-reveal">{status.user?.spaceName || "公开导航"}</span>}</span><span className="breadcrumb-divider">/</span><span>{locked ? "公开站点" : filter === "all" ? "全部站点" : heading}</span></div><div className="topbar-actions"><span className="today">{today}</span><Tooltip content={dark ? "切换浅色模式" : "切换深色模式"} side="bottom"><button className="topbar-icon" onClick={toggleTheme} aria-label={dark ? "切换浅色模式" : "切换深色模式"}>{dark ? <Sun size={17} /> : <Moon size={17} />}</button></Tooltip>
         <Tooltip content="主题与动效" side="bottom"><button type="button" className="topbar-icon theme-trigger" aria-label="主题与动效" onClick={() => setAppearanceOpen(true)}><Palette size={18} /></button></Tooltip>
         {workspaceLockButton(true)}
@@ -547,7 +548,7 @@ export function Dashboard({ settings, hitokoto }: { settings: SiteSettings; hito
       </div></header>
       <div className="workspace-content" ref={workspaceContentRef}>
         {loadError && <div className="connection-error" role="alert"><span>{loadError}，{locked ? "请重新连接以查看公开站点" : "请重新连接以更新列表"}。</span><button onClick={() => { setLoading(true); void load(); }}>重新连接</button></div>}
-        {notesAllowed && notesOwnerId === userId && <div key={userId} hidden={!notesView}><NotesPanel active={notesView} scrollRef={workspaceContentRef} version={notesVersion} onChange={notesChanged} searchRef={notesView ? panelSearchRef : null} mobileToolsSlot={mobilePanelToolsSlot} mobileToolsKey={mobileToolsKey} /></div>}
+        {notesAllowed && notesOwnerId === userId && <div key={userId} hidden={!notesView}><NotesPanel active={notesView} scrollRef={workspaceContentRef} version={notesVersion} onChange={notesChanged} searchRef={notesView ? panelSearchRef : null} mobileToolsSlot={mobilePanelToolsSlot} mobileToolsKey={mobileToolsKey} wide={wide} onToggleWide={() => updateAppearance({ wide: !wide })} /></div>}
         {notesView ? null : certificateView && status.user ? <CertificatePanel certificates={data.certificates} userEmail={status.user.email} refresh={refresh} searchRef={panelSearchRef} mobileToolsSlot={mobilePanelToolsSlot} mobileToolsKey={mobileToolsKey} /> : <>
         <div data-site-toolbar-anchor aria-hidden="true" />
         <div className={cn("site-toolbar", hasPins && "with-pins")} data-site-toolbar>
@@ -616,7 +617,7 @@ export function Dashboard({ settings, hitokoto }: { settings: SiteSettings; hito
       }
       setSettingsOpen(open);
     }}>
-      <DialogContent className={profileOpen ? "profile-dialog" : twoFactorOpen ? "two-factor-dialog" : accountInfoOpen ? "account-info-dialog" : credentialSettingsOpen ? "category-dialog credential-dialog" : archivedSitesOpen ? "archived-sites-dialog" : "settings-dialog"} initialFocus="content" entranceKey={profileOpen ? "profile" : accountInfoOpen ? "account" : twoFactorOpen ? "two-factor" : credentialSettingsOpen ? "credentials" : archivedSitesOpen ? "archive" : "settings"}>
+      <DialogContent className={profileOpen ? "profile-dialog" : twoFactorOpen ? "two-factor-dialog" : accountInfoOpen ? "account-info-dialog" : credentialSettingsOpen ? "category-dialog credential-dialog" : archivedSitesOpen ? "archived-sites-dialog" : "settings-dialog"} initialFocus="content" onPointerDownOutside={(event) => { if (twoFactorOpen) event.preventDefault(); }} onInteractOutside={(event) => { if (twoFactorOpen) event.preventDefault(); }} entranceKey={profileOpen ? "profile" : accountInfoOpen ? "account" : twoFactorOpen ? "two-factor" : credentialSettingsOpen ? "credentials" : archivedSitesOpen ? "archive" : "settings"}>
         {profileOpen && status.user ? <ProfileSettings ref={profileRef} user={status.user} onClose={() => {
           returnToSettingsRef.current = "profile";
           setProfileOpen(false);
@@ -645,7 +646,7 @@ export function Dashboard({ settings, hitokoto }: { settings: SiteSettings; hito
             <button type="button" onClick={() => setAppearanceOpen(true)}><span><Palette size={18} />主题与动效</span><span>{palettes.find((option) => option.id === palette)?.name} · {dark ? "深色" : "浅色"}<ArrowUpRight size={15} /></span></button>
             {locked && <button onClick={() => setAuthOpen(true)}><span><LogIn size={18} />登录 / 注册空间</span><ArrowUpRight size={15} /></button>}
             {!locked && status.user && <button ref={archivedSitesTriggerRef} type="button" disabled={sessionAction !== null} onClick={() => setArchivedSitesOpen(true)}><span><Archive size={18} aria-hidden="true" />归档站点</span><span>{archivedSites.length} 个站点<ArrowUpRight size={15} aria-hidden="true" /></span></button>}
-            {status.user && <button type="button" role="switch" aria-label="站点快速跳转" aria-describedby="quick-jump-hint" aria-checked={status.user.siteQuickJump} aria-busy={preferencesSaving} disabled={preferencesSaving || sessionAction !== null} onClick={() => void toggleQuickJump()}><span><MousePointer2 size={18} /><span className="setting-label"><strong>站点快速跳转</strong><small id="quick-jump-hint">点击站点直接在新标签页打开网址 1</small></span></span><span>{preferencesSaving ? "保存中…" : status.user.siteQuickJump ? "已开启" : "已关闭"}<span className="appearance-switch" aria-hidden="true"><span>{preferencesSaving ? <Loader2 size={12} className="spin" /> : status.user.siteQuickJump ? <Check size={12} /> : null}</span></span></span></button>}
+            {status.user && <button type="button" role="switch" aria-label="站点快速跳转" aria-describedby="quick-jump-hint" aria-checked={status.user.siteQuickJump} aria-busy={preferencesSaving} disabled={preferencesSaving || sessionAction !== null} onClick={() => void toggleQuickJump()}><span><MousePointer2 size={18} /><span className="setting-label"><strong>站点快速跳转</strong><small id="quick-jump-hint">点击直接在新标签页打开站点网址</small></span></span><span>{preferencesSaving ? "保存中…" : status.user.siteQuickJump ? "已开启" : "已关闭"}<span className="appearance-switch" aria-hidden="true"><span>{preferencesSaving ? <Loader2 size={12} className="spin" /> : status.user.siteQuickJump ? <Check size={12} /> : null}</span></span></span></button>}
             {!locked && status.authenticated && <button type="button" className="settings-logout" disabled={sessionAction !== null} aria-busy={sessionAction === "logout"} onClick={() => void endSession("logout")}><span><LogOut size={18} />{sessionAction === "logout" ? "正在退出…" : "退出登录"}</span>{sessionAction === "logout" && <Loader2 size={16} className="spin" aria-hidden="true" />}</button>}
           </div>
         </div>

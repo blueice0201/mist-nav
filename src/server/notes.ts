@@ -9,7 +9,7 @@ import { assertStorageGrowth } from "./storage-quota";
 import { getObjectStorage } from "./storage/provider";
 import { attachmentStorageKey } from "./storage/attachment-key";
 import { newStorageKey } from "./storage/keys";
-import { NOTE_PASSWORD_MAX_LENGTH, NOTE_PREVIEW_LENGTH, NOTES_PAGE_SIZE, effectiveNotesAccess, noteBodyPresent, noteFileError, type Note, type NotesPage } from "../lib/notes";
+import { NOTE_PASSWORD_MAX_LENGTH, NOTE_PREVIEW_LENGTH, NOTES_PAGE_SIZE, effectiveNotesAccess, noteBodyPresent, noteFileError, noteSingleMediaTitle, noteTitle, type Note, type NotesPage } from "../lib/notes";
 import { PRIVATE_ATTACHMENT_COUNT } from "../lib/private-attachments";
 import { STORAGE_MB_BYTES } from "../lib/storage-quota";
 
@@ -17,6 +17,7 @@ const positiveId = z.number().int().positive();
 const instant = z.number().int().nonnegative().max(8640000000000000);
 const manifestSchema = z.object({
   revision: instant.optional(),
+  title: z.string().trim().max(120).nullable().optional(),
   accessPassword: z.string().max(NOTE_PASSWORD_MAX_LENGTH).nullable().optional(),
   accessHint: accessHintInput.optional(),
   items: z.array(z.union([
@@ -38,7 +39,7 @@ export function requireNotesAccess(userId: number) {
   return user;
 }
 
-export const noteFields = { id: notes.id, body: notes.body, createdAt: notes.createdAt, updatedAt: notes.updatedAt, pinned: notes.pinned, archivedAt: notes.archivedAt, passwordMode, accessHint: noteAccessHint };
+export const noteFields = { id: notes.id, body: notes.body, title: notes.title, weigh: notes.weigh, createdAt: notes.createdAt, updatedAt: notes.updatedAt, pinned: notes.pinned, archivedAt: notes.archivedAt, passwordMode, accessHint: noteAccessHint };
 
 function requireReadableNote(userId: number, id: number, session?: Session) {
   const note = db().select({ requirement: notePasswordRequirement }).from(notes).where(owner(userId, id)).get();
@@ -68,24 +69,50 @@ export function getNote(userId: number, id: number, session?: Session, preview =
 
 function filters(userId: number, archived: boolean, visible: ReturnType<typeof readableNotes>, q?: string, from?: number, to?: number) {
   return [eq(notes.userId, userId), sql`(${notes.archivedAt} IS NOT NULL) = ${Number(archived)}`,
-    q ? and(visible, sql`instr(lower(${notes.body}), lower(${q})) > 0`) : undefined,
+    q ? and(visible, sql`(instr(lower(${notes.body}), lower(${q})) > 0 OR instr(lower(${notes.title}), lower(${q})) > 0)`) : undefined,
     from === undefined ? undefined : gte(notes.updatedAt, from), to === undefined ? undefined : lt(notes.updatedAt, to)];
 }
-export function listNotes(userId: number, { archived = false, q, from, to, cursor }: { archived?: boolean; q?: string; from?: number; to?: number; cursor?: string }, session?: Session): NotesPage {
+const textToHex = (text: string) => [...new TextEncoder().encode(text)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+const hexToText = (hex: string) => new TextDecoder().decode(Uint8Array.from(hex.match(/.{2}/g) ?? [], (pair) => Number.parseInt(pair, 16)));
+
+export function listNotes(userId: number, { archived = false, q, from, to, cursor, sort = "updated" }: { archived?: boolean; q?: string; from?: number; to?: number; cursor?: string; sort?: "updated" | "created" | "title" | "weigh" }, session?: Session): NotesPage {
   const visible = readableNotes(userId, session);
+  const titleOrder = sort === "title";
+  const weighOrder = sort === "weigh";
   let older;
   if (cursor) {
-    const parsed = /^([01]):([0-9]{1,16}):([0-9]{1,16})$/.exec(cursor);
-    if (!parsed) throw new AppError("时间轴游标无效");
-    const time = instant.parse(Number(parsed[2])); const id = positiveId.parse(Number(parsed[3]));
-    older = sql`(${notes.pinned}, ${notes.updatedAt}, ${notes.id}) < (${Number(parsed[1])}, ${time}, ${id})`;
+    if (titleOrder) {
+      const parsed = /^t:([01]):([0-9a-f]{0,1200}):([0-9]{1,16})$/.exec(cursor);
+      if (!parsed) throw new AppError("时间轴游标无效");
+      const pinned = Number(parsed[1]); const text = hexToText(parsed[2]); const id = positiveId.parse(Number(parsed[3]));
+      older = sql`${notes.pinned} < ${pinned} OR (${notes.pinned} = ${pinned} AND (lower(${notes.title}), ${notes.id}) > (${text}, ${id}))`;
+    } else if (weighOrder) {
+      const parsed = /^w:([01]):(-?[0-9]{1,16}):([0-9]{1,16})$/.exec(cursor);
+      if (!parsed) throw new AppError("时间轴游标无效");
+      const pinned = Number(parsed[1]); const weigh = Number(parsed[2]); const id = positiveId.parse(Number(parsed[3]));
+      if (!Number.isSafeInteger(weigh)) throw new AppError("时间轴游标无效");
+      older = sql`(${notes.pinned}, ${notes.weigh}, ${notes.id}) < (${pinned}, ${weigh}, ${id})`;
+    } else {
+      const parsed = /^s:([01]):([0-9]{1,16}):([0-9]{1,16})$/.exec(cursor);
+      if (!parsed) throw new AppError("时间轴游标无效");
+      const pinned = Number(parsed[1]);
+      const time = instant.parse(Number(parsed[2])); const id = positiveId.parse(Number(parsed[3]));
+      const column = sort === "created" ? notes.createdAt : notes.updatedAt;
+      older = sql`(${notes.pinned}, ${column}, ${notes.id}) < (${pinned}, ${time}, ${id})`;
+    }
   }
+  let orderBy;
+  // Time and title sorts ignore weigh, so a dragged order cannot outrank the selected sort.
+  if (titleOrder) orderBy = [desc(notes.pinned), asc(sql`lower(${notes.title})`), asc(notes.id)];
+  else if (weighOrder) orderBy = [desc(notes.pinned), desc(notes.weigh), desc(notes.id)];
+  else if (sort === "created") orderBy = [desc(notes.pinned), desc(notes.createdAt), desc(notes.id)];
+  else orderBy = [desc(notes.pinned), desc(notes.updatedAt), desc(notes.id)];
   const rows = db().select({ ...noteFields,
     locked: sql<number>`NOT (${visible})`,
     body: sql<string>`CASE WHEN ${visible} THEN ${noteExcerpt} ELSE '' END`,
     truncated: sql<number>`CASE WHEN ${visible} THEN ${noteHasMore} ELSE 0 END` })
     .from(notes).where(and(...filters(userId, archived, visible, q, from, to), older))
-    .orderBy(desc(notes.pinned), desc(notes.updatedAt), desc(notes.id)).limit(NOTES_PAGE_SIZE + 1).all();
+    .orderBy(...orderBy).limit(NOTES_PAGE_SIZE + 1).all();
   const hasMore = rows.length > NOTES_PAGE_SIZE;
   if (hasMore) rows.pop();
   const items = rows.map((row) => ({ ...row, locked: !!row.locked, truncated: !!row.truncated, attachments: [] as Note["attachments"] }));
@@ -98,7 +125,13 @@ export function listNotes(userId: number, { archived = false, q, from, to, curso
     for (const { noteId, ...file } of files) if (noteId !== null) byId.get(noteId)?.attachments.push(file);
   }
   const last = rows.at(-1);
-  return { items, nextCursor: hasMore && last ? `${Number(last.pinned)}:${last.updatedAt}:${last.id}` : null };
+  let nextCursor: string | null = null;
+  if (hasMore && last) {
+    if (titleOrder) nextCursor = `t:${Number(last.pinned)}:${textToHex(String(last.title ?? "").toLowerCase())}:${last.id}`;
+    else if (weighOrder) nextCursor = `w:${Number(last.pinned)}:${Number(last.weigh)}:${last.id}`;
+    else nextCursor = `s:${Number(last.pinned)}:${sort === "created" ? last.createdAt : last.updatedAt}:${last.id}`;
+  }
+  return { items, nextCursor };
 }
 
 export function noteCalendar(userId: number, edges: number[], q?: string, archived = false, session?: Session) {
@@ -107,20 +140,43 @@ export function noteCalendar(userId: number, edges: number[], q?: string, archiv
     .where(and(...filters(userId, archived, visible, q, start, edges[index + 1]))).limit(1).get());
 }
 
-export function organizeNote(userId: number, id: number, change: { pinned: boolean } | { archived: boolean }, session?: Session) {
+export function organizeNote(userId: number, id: number, change: { pinned: boolean } | { archived: boolean } | { weigh: number }, session?: Session) {
   return db().transaction((tx) => {
     requireReadableNote(userId, id, session);
     const where = owner(userId, id);
-    const current = tx.select({ pinned: notes.pinned, archivedAt: notes.archivedAt }).from(notes).where(where).get();
+    const current = tx.select({ pinned: notes.pinned, archivedAt: notes.archivedAt, weigh: notes.weigh }).from(notes).where(where).get();
     if (!current) throw new AppError("笔记不存在", 404);
+    // Manual ordering only changes the weigh key, never the content revision or updatedAt.
+    if ("weigh" in change) {
+      const weigh = Math.floor(Number(change.weigh));
+      return tx.update(notes).set({ weigh }).where(where).returning({ weigh: notes.weigh }).get()!;
+    }
     if ("pinned" in change) {
       if (change.pinned && current.archivedAt !== null) throw new AppError("请先恢复笔记，再置顶", 409);
-      if (change.pinned === current.pinned) return current;
-    } else if (change.archived === (current.archivedAt !== null)) return current;
+      if (change.pinned === current.pinned) return { pinned: current.pinned, archivedAt: current.archivedAt };
+    } else if (change.archived === (current.archivedAt !== null)) return { pinned: current.pinned, archivedAt: current.archivedAt };
     // Organizing a note doesn't change its content revision or attachment usage.
     return tx.update(notes).set("pinned" in change ? { pinned: change.pinned }
       : change.archived ? { pinned: false, archivedAt: Date.now() } : { archivedAt: null })
       .where(where).returning({ pinned: notes.pinned, archivedAt: notes.archivedAt }).get()!;
+  }, { behavior: "immediate" });
+}
+
+// Reorder a whole page in one request. Locked notes keep their current weigh
+// because their rows reject writes until unlocked, matching the single-note API.
+export function reorderNotes(userId: number, ids: number[], session?: Session) {
+  return db().transaction(() => {
+    requireNotesAccess(userId);
+    const rows = db().select({ id: notes.id, requirement: notePasswordRequirement }).from(notes)
+      .where(and(eq(notes.userId, userId), inArray(notes.id, ids))).all();
+    const grants = session?.userId === userId ? session.unlockedNotes : undefined;
+    const unlocked = new Set(rows.filter((row) => row.requirement === null || grants?.get(row.id) === row.requirement).map((row) => row.id));
+    const base = ids.length;
+    ids.forEach((id, index) => {
+      if (!unlocked.has(id)) return;
+      db().update(notes).set({ weigh: (base - index) * 10 }).where(owner(userId, id)).run();
+    });
+    return { ok: true };
   }, { behavior: "immediate" });
 }
 
@@ -147,7 +203,7 @@ async function deleteStoredObjects(storage: Awaited<ReturnType<typeof getObjectS
 
 export async function saveNote(session: Session, payload: StagedNote, noteId?: number) {
   const userId = session.userId;
-  const { items, revision, accessPassword, accessHint } = manifestSchema.parse(payload.manifest);
+  const { items, revision, title: manifestTitle, accessPassword, accessHint } = manifestSchema.parse(payload.manifest);
   if (!noteBodyPresent(payload.body) && items.length === 0) throw new AppError("写点内容，或添加一个附件再保存");
   if ((noteId !== undefined) !== (revision !== undefined)) throw new AppError("笔记版本无效");
   if (noteId !== undefined) requireReadableNote(userId, noteId, session);
@@ -173,7 +229,7 @@ export async function saveNote(session: Session, payload: StagedNote, noteId?: n
 
     const result = db().transaction(() => {
       requireNotesAccess(userId);
-      const previous = noteId !== undefined ? db().select({ id: notes.id, body: notes.body, updatedAt: notes.updatedAt,
+      const previous = noteId !== undefined ? db().select({ id: notes.id, body: notes.body, title: notes.title, updatedAt: notes.updatedAt,
         requirement: notePasswordRequirement, hint: noteAccessHint }).from(notes).where(owner(userId, noteId)).get() : undefined;
       if (noteId !== undefined && !previous) throw new AppError("笔记不存在", 404);
       if (previous) assertNoteReadable(userId, previous.id, previous.requirement, session);
@@ -211,7 +267,17 @@ export async function saveNote(session: Session, payload: StagedNote, noteId?: n
       const requirement = newPassword === undefined ? previous?.requirement ?? null : newPassword;
       if (!requirement && accessHint) throw new AppError("请先为笔记设置访问密码，再添加锁定提示");
       const hint = requirement ? (accessHint === undefined ? previous?.hint ?? null : accessHint || null) : null;
-      const values = { body: payload.body, updatedAt, accessPassword: noteAccessValue(requirement, hint) };
+      const providedTitle = manifestTitle !== undefined && manifestTitle !== null ? String(manifestTitle).trim() : undefined;
+      const singleMediaTitle = noteSingleMediaTitle(payload.body, final.map(({ file }) => file));
+      let noteTitleValue: string;
+      if (providedTitle) {
+        noteTitleValue = providedTitle;
+      } else if (previous) {
+        noteTitleValue = providedTitle === "" ? (singleMediaTitle ?? "无标题笔记") : previous.title;
+      } else {
+        noteTitleValue = singleMediaTitle ?? (providedTitle === "" ? "无标题笔记" : noteTitle(payload.body));
+      }
+      const values = { body: payload.body, updatedAt, accessPassword: noteAccessValue(requirement, hint), title: noteTitleValue };
       const id = previous?.id ?? db().insert(notes).values({ ...values, userId, createdAt: updatedAt }).returning({ id: notes.id }).get().id;
       if (previous) db().update(notes).set(values).where(owner(userId, id)).run();
       for (const file of existing) if (!keep.has(file.id)) {

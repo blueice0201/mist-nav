@@ -44,7 +44,7 @@ type SitePlain = {
   name: string; description: string; links: string[]; tags: string[]; pinned: boolean; isPublic: boolean; archived: boolean;
   weigh: number; categoryRemoteId: number | null; totpSecret: string | null;
 };
-type NotePlain = { body: string; pinned: boolean; archived: boolean; attachments: { name: string; type: string; bytes: Uint8Array }[] };
+type NotePlain = { body: string; title: string; weigh: number; pinned: boolean; archived: boolean; attachments: { name: string; type: string; bytes: Uint8Array }[] };
 
 
 function parseSyncKey(value: string): StoredSyncKey | null {
@@ -333,7 +333,7 @@ async function updateSite(deps: SyncDeps, user: Receiver, id: number, item: Site
 function prepareNote(item: Extract<SyncIngest, { module: "notes" }>["item"]): NotePlain {
   if (item.body.includes("\0")) throw new AppError("笔记正文不能包含空字符");
   return {
-    body: item.body, pinned: item.pinned, archived: item.archived,
+    body: item.body, title: item.title ?? "", weigh: item.weigh ?? 0, pinned: item.pinned, archived: item.archived,
     attachments: item.attachments.map((file) => {
       if (file.name.includes("/") || file.name.includes("\\") || file.name.includes("\0")) throw new AppError("附件名称无效");
       const bytes = decodeBase64(file.data);
@@ -375,13 +375,13 @@ async function writeNote(deps: SyncDeps, user: Receiver, item: NotePlain, existi
     let id = existingId;
     if (id === undefined) {
       id = insertedId(await deps.database.execute(
-        "INSERT INTO notes (user_id, body, created_at, updated_at, pinned, archived_at) VALUES (?, ?, ?, ?, ?, ?)",
-        [user.id, item.body, now, now, pinned, item.archived ? now : null],
+        "INSERT INTO notes (user_id, body, title, weigh, created_at, updated_at, pinned, archived_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        [user.id, item.body, item.title, item.weigh, now, now, pinned, item.archived ? now : null],
       ));
     } else {
       const current = await deps.database.first<Record<string, unknown>>("SELECT archived_at FROM notes WHERE id = ? AND user_id = ?", [id, user.id]);
       const archivedAt = item.archived ? (current?.archived_at == null ? now : Number(current.archived_at)) : null;
-      await deps.database.execute("UPDATE notes SET body = ?, updated_at = ?, pinned = ?, archived_at = ? WHERE id = ? AND user_id = ?", [item.body, now, pinned, archivedAt, id, user.id]);
+      await deps.database.execute("UPDATE notes SET body = ?, title = ?, updated_at = ?, pinned = ?, archived_at = ? WHERE id = ? AND user_id = ?", [item.body, item.title, now, pinned, archivedAt, id, user.id]);
     }
     for (const [position, file] of stored.entries()) {
       await deps.database.execute(
@@ -807,7 +807,7 @@ export async function pushItem(deps: SyncDeps, userId: number, key: Uint8Array, 
     const item = { name: String(row.name), url: String(row.url), notifyEmail: String(row.notify_email ?? "") };
     return deliver(deps, dataOwnerId, input.targetUserId, peer, input.token, sourceOrigin, "certificates", input.id, await syncContentHash(["certificates", item.name, item.url, item.notifyEmail]), item);
   }
-  const row = await deps.database.first<Record<string, unknown>>("SELECT body, pinned, archived_at FROM notes WHERE id = ? AND user_id = ?", [input.id, dataOwnerId]);
+  const row = await deps.database.first<Record<string, unknown>>("SELECT body, title, weigh, pinned, archived_at FROM notes WHERE id = ? AND user_id = ?", [input.id, dataOwnerId]);
   if (!row) throw new AppError("笔记不存在", 404);
   const files = await deps.database.query<Record<string, unknown>>(
     "SELECT name, type, size, data, storage_key FROM attachments WHERE note_id = ? AND user_id = ? AND scope = 'note' ORDER BY position, id",
@@ -820,7 +820,7 @@ export async function pushItem(deps: SyncDeps, userId: number, key: Uint8Array, 
     const type = String(file.type || "application/octet-stream");
     attachments.push({ name: String(file.name), type, data: encodeBase64(bytes), fingerprint: await sha256Bytes(bytes) });
   }
-  const item = { body: String(row.body ?? ""), pinned: asFlag(row.pinned), archived: row.archived_at != null, attachments: attachments.map(({ name, type, data }) => ({ name, type, data })) };
-  const hash = await syncContentHash(["notes", item.body, item.pinned, item.archived, attachments.map((file) => [file.name, file.type, file.fingerprint])]);
+  const item = { body: String(row.body ?? ""), title: String(row.title ?? ""), weigh: Number(row.weigh ?? 0), pinned: asFlag(row.pinned), archived: row.archived_at != null, attachments: attachments.map(({ name, type, data }) => ({ name, type, data })) };
+  const hash = await syncContentHash(["notes", item.body, item.title, item.weigh, item.pinned, item.archived, attachments.map((file) => [file.name, file.type, file.fingerprint])]);
   return deliver(deps, dataOwnerId, input.targetUserId, peer, input.token, sourceOrigin, "notes", input.id, hash, item);
 }

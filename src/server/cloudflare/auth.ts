@@ -1,5 +1,6 @@
 import { getSiteSettingsRuntime } from "../site-settings-runtime";
 import { AppError } from "../app-error";
+import { parseDeviceToken, deviceSecret } from "../device-trust";
 import { cloudflareDatabase, parseJson } from "./db";
 import { bytesToHex, hexToBytes, deriveKeysUniversal, randomBytesUniversal, verifyTotpUniversal, createRecoveryCodesUniversal, recoveryCodeHashUniversal } from "../crypto-universal";
 import { decryptWeb, encryptWeb } from "../crypto-web";
@@ -152,14 +153,16 @@ export async function register(input: RegisterInput, setup = false) {
   }
 }
 
-export async function login(username: string, password: string, code?: string) {
+export async function login(username: string, password: string, code?: string, deviceToken?: string) {
   const user = await getUserByUsername(username);
   const salt = user?.salt ?? "0".repeat(64);
   const { key, verifier } = await deriveKeysUniversal(password, salt);
   if (!user || user.status !== 1 || Date.now() < user.lockedUntil || verifier !== user.verifier) throw new AppError("账号或密码不正确，或暂时被锁定，请稍后重试", 401);
   if (user.totpSecret) {
-    if (!code) throw new AppError("请输入验证器中的 6 位验证码，或使用恢复码", 400, "TWO_FACTOR_REQUIRED");
-    if (!(await verifyFactor(user, key, code))) throw new AppError("验证码无效或已使用，请使用下一组验证码或恢复码", 401);
+    if (!code) {
+      const trusted = deviceToken ? await parseDeviceToken(deviceToken, deviceSecret(user)) : null;
+      if (!trusted || trusted !== user.id) throw new AppError("请输入验证器中的 6 位验证码，或使用恢复码", 400, "TWO_FACTOR_REQUIRED");
+    } else if (!(await verifyFactor(user, key, code))) throw new AppError("验证码无效或已使用，请使用下一组验证码或恢复码", 401);
   }
   const database = await cloudflareDatabase();
   await database.execute("UPDATE users SET failures = 0, locked_until = 0 WHERE id = ?", [user.id]);

@@ -2,11 +2,15 @@
 
 import { useEffect, useId, useRef, useState, type RefObject } from "react";
 import * as Popover from "@radix-ui/react-popover";
-import { ArrowUpToLine } from "lucide-react";
-import { NOTES_PAGE_SIZE, noteBodyPresent, notePreviewTimeLabel, type Note } from "@/lib/notes";
+import { ArrowUpToLine, LayoutGrid, List, MoveHorizontal } from "lucide-react";
+import { cn } from "@/lib/utils";
+import { NOTES_PAGE_SIZE, noteBodyPresent, notePreviewTimeLabel, noteTitle } from "@/lib/notes";
+import { Tooltip } from "@/components/ui/tooltip";
 import { NoteMarkdown } from "./note-content";
+import type { NoteCardItem } from "./note-card-dock";
 
-type Preview = { id: number; source: "hover" | "focus" | "press" };
+type Preview = { id: number; source: "hover" | "focus" };
+export type ViewMode = "lines" | "cards";
 const mobileViewport = "(max-width: 760px)";
 const scrollIdleDelay = 450;
 
@@ -35,8 +39,13 @@ function readingNoteIndex(cards: HTMLElement[], viewport: DOMRect, atEnd: boolea
   return closest;
 }
 
-export function NotePreviewIndex({ notes, scrollRef, timelineRef, notesRailRef }: {
-  notes: Pick<Note, "id" | "body" | "updatedAt" | "locked" | "accessHint">[];
+export function NotePreviewIndex({ notes, scrollRef, timelineRef, notesRailRef, viewMode, onModeChange, wide, onToggleWide, onOpenNote }: {
+  notes: NoteCardItem[];
+  viewMode: ViewMode;
+  onModeChange: (mode: ViewMode) => void;
+  wide: boolean;
+  onToggleWide: () => void;
+  onOpenNote: (id: number) => void;
   scrollRef: RefObject<HTMLDivElement | null>;
   timelineRef: RefObject<HTMLElement | null>;
   notesRailRef: RefObject<HTMLElement | null>;
@@ -99,7 +108,10 @@ export function NotePreviewIndex({ notes, scrollRef, timelineRef, notesRailRef }
       } else {
         const gutter = viewport.right - timeline.getBoundingClientRect().right;
         // Leave the fixed calendar usable; on short windows put the index in the outer gutter.
-        const railBottom = notesRail && getComputedStyle(notesRail).position === "sticky" ? notesRail.getBoundingClientRect().bottom : 0;
+        // Anchor below the calendar (not the whole rail) so the index and its
+        // back-to-top button stay put when the card dock expands in card mode.
+        const calendar = notesRail && getComputedStyle(notesRail).position === "sticky" ? notesRail.querySelector<HTMLElement>(".notes-calendar") : null;
+        const railBottom = calendar ? calendar.getBoundingClientRect().bottom : 0;
         const useOuterGutter = railBottom > viewport.bottom - 126;
         const inset = useOuterGutter ? 3 : Math.max(3, gutter - rail.offsetWidth - 30);
         rail.style.insetInlineEnd = `${inset}px`;
@@ -138,7 +150,7 @@ export function NotePreviewIndex({ notes, scrollRef, timelineRef, notesRailRef }
     const item = marker.getBoundingClientRect();
     if (item.top < view.top) ticks.scrollTop += item.top - view.top;
     else if (item.bottom > view.bottom) ticks.scrollTop += item.bottom - view.bottom;
-  }, [currentIndex, firstIndex, canScroll]);
+  }, [currentIndex, firstIndex, canScroll, viewMode]);
 
   function show(id: number, source: Preview["source"]) {
     clearTimeout(timer.current);
@@ -159,13 +171,15 @@ export function NotePreviewIndex({ notes, scrollRef, timelineRef, notesRailRef }
     scrollRef.current?.scrollTo({ top: 0, behavior: reduceMotion ? "instant" : "smooth" });
   }
 
-  return <nav ref={railRef} className="note-preview-index" data-scrolling={scrolling} aria-label="笔记预览索引">
-    <div ref={ticksRef} className="note-preview-ticks">
-      {notes.slice(firstIndex, firstIndex + NOTES_PAGE_SIZE).map(({ id, body, updatedAt, locked, accessHint }, offset) => {
+  return <>
+  <nav ref={railRef} className="note-preview-index" data-scrolling={scrolling} data-view={viewMode} aria-label="笔记预览索引">
+    <div ref={ticksRef} className="note-preview-ticks" data-hidden={viewMode !== "lines" ? "true" : undefined}>
+      {notes.slice(firstIndex, firstIndex + NOTES_PAGE_SIZE).map(({ id, title, body, updatedAt, locked, accessHint }, offset) => {
         const index = firstIndex + offset;
         const open = preview?.id === id;
         const previewId = `${baseId}-${id}`;
         const time = new Date(updatedAt);
+        const displayTitle = title || noteTitle(body) || "无标题笔记";
         return <Popover.Root key={id} open={open} onOpenChange={(next) => { if (!next) close(id); }}>
           <Popover.Anchor asChild>
             <button type="button" className="note-preview-tick" data-active={open}
@@ -176,7 +190,8 @@ export function NotePreviewIndex({ notes, scrollRef, timelineRef, notesRailRef }
               onBlur={() => close(id, "focus")}
               onClick={() => {
                 clearTimeout(timer.current);
-                setPreview((current) => current?.id === id && current.source === "press" ? undefined : { id, source: "press" });
+                setPreview(undefined);
+                onOpenNote(id);
               }}>
               <span aria-hidden="true" />
             </button>
@@ -188,15 +203,27 @@ export function NotePreviewIndex({ notes, scrollRef, timelineRef, notesRailRef }
                 if (event.target instanceof Element && event.target.closest(".note-preview-tick")) event.preventDefault();
               }}
               onPointerEnter={() => clearTimeout(timer.current)} onPointerLeave={(event) => { if (event.pointerType === "mouse") leave(id); }}>
+              <header className="note-preview-head">
+                <span className="note-preview-title" title={displayTitle}>{displayTitle}</span>
+                <time className="note-preview-time" dateTime={time.toISOString()}>{notePreviewTimeLabel(time)}</time>
+              </header>
               {locked ? <p className="notes-muted notes-lock-preview">{accessHint ?? "笔记已锁定"}</p> : noteBodyPresent(body) ? <NoteMarkdown body={body} textOnly /> : <p className="notes-muted">无文字</p>}
-              <time className="note-preview-time" dateTime={time.toISOString()}>{notePreviewTimeLabel(time)}</time>
             </Popover.Content>
           </Popover.Portal>
         </Popover.Root>;
       })}
     </div>
-    {canScroll && <button type="button" className="note-preview-top" aria-label="回到顶部" title="回到顶部" onClick={backToTop}>
+    {canScroll && <div className="note-preview-top-dock"><Tooltip content="回到顶部" side="top"><button type="button" className="note-preview-top" aria-label="回到顶部" onClick={backToTop}>
       <ArrowUpToLine size={20} strokeWidth={1.8} aria-hidden="true" />
-    </button>}
-  </nav>;
+    </button></Tooltip></div>}
+  </nav>
+  <div className="note-preview-toggle-dock">
+    <Tooltip content="超宽显示" side="top"><button type="button" className={cn("note-preview-toggle", wide && "wide-active")} aria-label="超宽显示" aria-pressed={wide} onClick={onToggleWide}>
+      <MoveHorizontal size={18} strokeWidth={1.8} aria-hidden="true" />
+    </button></Tooltip>
+    <Tooltip content={viewMode === "cards" ? "极简模式" : "卡片模式"} side="top"><button type="button" className="note-preview-toggle" data-mode={viewMode} aria-label={viewMode === "cards" ? "极简模式" : "卡片模式"} aria-pressed={viewMode === "cards"} onClick={() => onModeChange(viewMode === "cards" ? "lines" : "cards")}>
+      {viewMode === "cards" ? <List size={18} strokeWidth={1.8} aria-hidden="true" /> : <LayoutGrid size={18} strokeWidth={1.8} aria-hidden="true" />}
+    </button></Tooltip>
+  </div>
+  </>;
 }

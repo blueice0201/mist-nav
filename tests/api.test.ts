@@ -35,7 +35,7 @@ test("production API enforces registration, roles and owner isolation; personal 
   try {
     await start();
     const defaultSettings = await (await request("site-settings")).json();
-    assert.deepEqual(defaultSettings, { title: "雾屿 Mist", icon: "", registration: "", registrationOpen: false });
+    assert.deepEqual(defaultSettings, { title: "雾屿 Mist", icon: "", registration: "", registrationOpen: false, siteMonitor: true });
     assert.equal((await request("site-settings", "PUT", defaultSettings, false)).status, 401);
     const adminPage = await fetch(`${base}/admin`); assert.equal(adminPage.status, 200); assert.match(await adminPage.text(), /网站管理/);
     assert.equal((await request("vault")).status, 401);
@@ -51,7 +51,7 @@ test("production API enforces registration, roles and owner isolation; personal 
     assert.equal((await (await request("session")).json()).user.siteQuickJump, false);
     assert.equal((await request("auth/setup", "POST", { username: "admin", password: "test-vault-password-123", spaceName: "Admin space", spaceIcon: "mist", spaceDescription: "Private collection" })).status, 409);
     assert.equal((await request("vault", "GET", undefined, false)).status, 401);
-    const website = { title: "测试导航", icon: "https://example.com/favicon.ico", registration: "粤ICP备12345678号", registrationOpen: false };
+    const website = { title: "测试导航", icon: "https://example.com/favicon.ico", registration: "粤ICP备12345678号", registrationOpen: false, siteMonitor: true };
     assert.equal((await request("site-settings", "PUT", website, true, "https://evil.example")).status, 403);
     assert.equal((await request("site-settings", "PUT", { ...website, icon: "javascript:alert(1)" })).status, 400);
     assert.equal((await request("site-settings", "PUT", { ...website, title: " " })).status, 400);

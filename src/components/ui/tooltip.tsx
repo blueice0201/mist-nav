@@ -5,7 +5,7 @@ import { Slot } from "@radix-ui/react-slot";
 
 type Anchor = { left: number; top: number; bottom: number };
 
-export function Tooltip({ content, children, side = "top", overflowOnly = false, className }: { content: string; children: ReactElement; side?: "top" | "bottom"; overflowOnly?: boolean; className?: string }) {
+export function Tooltip({ content, children, side = "top", overflowOnly = false, className, ignoreFocus }: { content: string; children: ReactElement; side?: "top" | "bottom"; overflowOnly?: boolean; className?: string; ignoreFocus?: boolean }) {
   const id = useId();
   const trigger = useRef<HTMLElement>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -38,7 +38,7 @@ export function Tooltip({ content, children, side = "top", overflowOnly = false,
   return <>
     <Slot ref={trigger} aria-describedby={anchor ? id : undefined}
       onPointerEnter={(event) => { if (event.pointerType === "mouse") { cancelTimer(); timer.current = setTimeout(show, 240); } }}
-      onPointerLeave={leave} onPointerDown={dismiss} onFocus={show} onBlur={dismiss}>
+      onPointerLeave={leave} onPointerDown={dismiss} onFocus={ignoreFocus ? undefined : show} onBlur={dismiss}>
       {children}
     </Slot>
     {anchor && createPortal(<div id={id} role="tooltip" className={className ? `ui-tooltip ${className}` : "ui-tooltip"} onPointerEnter={cancelTimer} onPointerLeave={leave} ref={(node) => {

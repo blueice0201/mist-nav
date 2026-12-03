@@ -3,24 +3,28 @@
 import { useCallback, useEffect, useId, useImperativeHandle, useLayoutEffect, useRef, useState, type CSSProperties, type FormEvent, type Ref, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import * as Popover from "@radix-ui/react-popover";
-import { Archive, ArchiveRestore, CalendarDays, ChevronDown, ChevronLeft, ChevronRight, Ellipsis, KeyRound, Link, Loader2, LockKeyhole, LockKeyholeOpen, Pencil, Pin, Plus, Search, Settings, Trash2, X } from "lucide-react";
+import { Archive, ArchiveRestore, CalendarDays, ChevronDown, ChevronLeft, ChevronRight, Check, Ellipsis, KeyRound, Link, Loader2, LockKeyhole, LockKeyholeOpen, Pencil, Pin, Plus, Search, Settings, SortDesc, Trash2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ExpandableSearch, type ExpandableSearchHandle } from "@/components/ui/expandable-search";
 import { InputSweep } from "@/components/ui/input-sweep";
 import { Dialog, DialogContent, DialogHeader, DialogTrigger } from "@/components/ui/dialog";
 import { SearchSelect } from "@/components/ui/search-select";
 import { Tooltip } from "@/components/ui/tooltip";
-import { NOTES_PAGE_SIZE, noteAttachmentUrl, noteBodyPresent, noteDayKey, noteTimeLabel, type Note, type NotesPage, type NoteSaveResult } from "@/lib/notes";
-import { notesRequest } from "@/lib/notes-client";
+import { NOTES_PAGE_SIZE, noteAttachmentUrl, noteBodyPresent, noteDayKey, noteTimeLabel, noteTitle, type Note, type NotesPage, type NoteSaveResult } from "@/lib/notes";
+import { notesRequest, reorderNotes as reorderNotesRequest } from "@/lib/notes-client";
+import { ApiError } from "@/lib/utils";
+import { toast } from "sonner";
 import { NoteAttachmentList } from "./note-attachments";
 import { emptyNoteDraft, NoteComposer, type NoteDraft } from "./note-composer";
 import { NoteShareDialog } from "./note-share-dialog";
 import { useNoteComposerDock } from "./use-note-composer-dock";
 import { NoteMarkdown } from "./note-content";
 import { NotePasswordDialog } from "./note-password-dialog";
-import { NotePreviewIndex } from "./note-preview-index";
+import { NotePreviewIndex, type ViewMode } from "./note-preview-index";
+import { NoteCardDock } from "./note-card-dock";
 
 type NoteAccessAction = "unlock" | "relock" | "protect" | "change";
+type NoteSort = "updated" | "created" | "title" | "weigh";
 
 const explain = (error: unknown) => error instanceof Error ? error.message : "操作未完成，请重试";
 const dayLabel = new Intl.DateTimeFormat("zh-CN", { year: "numeric", month: "long", day: "numeric", weekday: "short" });
@@ -105,14 +109,17 @@ function NoteCalendar({ query, selected, onSelect, version, archived, mobile = f
   </div>;
 }
 
-type NoteToolPage = "settings" | "search" | "calendar";
-const toolLabels = { settings: "笔记设置", search: "搜索笔记", calendar: "按日期查看" };
+type NoteToolPage = "settings" | "search" | "calendar" | "sort";
+const toolLabels = { settings: "笔记设置", search: "搜索笔记", calendar: "按日期查看", sort: "排序笔记" };
+const sortLabels: Record<NoteSort, string> = { weigh: "默认排序", title: "A-Z 排序", updated: "更新时间", created: "创建时间" };
+const sortOptions: NoteSort[] = ["weigh", "title", "updated", "created"];
 
-function MobileNotesTools({ triggerRef, searchRef, query, onQueryChange, onSearch, archived, onArchive, busy, selected, onSelect, calendarQuery, calendarVersion }: {
+function MobileNotesTools({ triggerRef, searchRef, query, onQueryChange, onSearch, archived, onArchive, busy, selected, onSelect, calendarQuery, calendarVersion, sort, onSortChange }: {
   triggerRef: RefObject<HTMLButtonElement | null>; searchRef: Ref<ExpandableSearchHandle>;
   query: string; onQueryChange: (query: string) => void; onSearch: (query: string) => void;
   archived: boolean; onArchive: () => void; busy: boolean;
   selected: Day | null; onSelect: (day: Day | null) => void; calendarQuery: string; calendarVersion: number;
+  sort: NoteSort; onSortChange: (sort: NoteSort) => void;
 }) {
   const [page, setPage] = useState<NoteToolPage | null>(null);
   const content = useRef<HTMLDivElement>(null);
@@ -135,7 +142,7 @@ function MobileNotesTools({ triggerRef, searchRef, query, onQueryChange, onSearc
   return <Popover.Root open={page !== null} onOpenChange={(open) => setPage(open ? "settings" : null)}>
     <Popover.Trigger ref={triggerRef} className="mobile-notes-tools-trigger" aria-label="笔记设置">
       <Settings size={20} strokeWidth={1.8} aria-hidden="true" />
-      {(query.trim() || selected || archived) && <span className="mobile-site-tools-dot" aria-hidden="true" />}
+      {(query.trim() || selected || archived || sort !== "updated") && <span className="mobile-site-tools-dot" aria-hidden="true" />}
     </Popover.Trigger>
     <Popover.Portal>
       <Popover.Content ref={content} className="mobile-site-tools-menu mobile-notes-tools-menu" data-page={page} aria-label={page ? toolLabels[page] : undefined} align="end" sideOffset={8}
@@ -150,6 +157,9 @@ function MobileNotesTools({ triggerRef, searchRef, query, onQueryChange, onSearc
           <button type="button" disabled={busy} onClick={() => { onArchive(); setPage(null); }}>
             {archived ? <ArchiveRestore size={17} aria-hidden="true" /> : <Archive size={17} aria-hidden="true" />}<span>{archived ? "返回随手记" : "归档"}</span><ChevronRight size={15} aria-hidden="true" />
           </button>
+          <button type="button" onClick={() => setPage("sort")}>
+            <SortDesc size={17} aria-hidden="true" /><span>排序</span>{sort !== "updated" && <small>{sortLabels[sort]}</small>}<ChevronRight size={15} aria-hidden="true" />
+          </button>
           <button type="button" onClick={() => setPage("calendar")}>
             <CalendarDays size={17} aria-hidden="true" /><span>按日期查看</span>{selected && <small>{selected.label}</small>}<ChevronRight size={15} aria-hidden="true" />
           </button>
@@ -163,31 +173,40 @@ function MobileNotesTools({ triggerRef, searchRef, query, onQueryChange, onSearc
           }}>
             <div className="search-box">
               <Search size={19} strokeWidth={1.7} aria-hidden="true" />
-              <input ref={input} type="text" inputMode="search" enterKeyHint="search" aria-label="搜索笔记正文" placeholder="搜索笔记正文…" value={query} maxLength={200} onChange={(event) => onQueryChange(event.target.value)} />
+              <input ref={input} type="text" inputMode="search" enterKeyHint="search" aria-label="搜索笔记正" placeholder="搜索笔记…" value={query} maxLength={200} onChange={(event) => onQueryChange(event.target.value)} />
               <button type="button" className="mobile-notes-search-clear" aria-label="清空笔记搜索" disabled={!query} onClick={() => { onQueryChange(""); onSearch(""); input.current?.focus(); }}><X size={16} aria-hidden="true" /></button>
               <InputSweep />
             </div>
             <button type="submit" className="mobile-notes-search-close">收起</button>
-          </form> : <NoteCalendar mobile query={calendarQuery} selected={selected} onSelect={(day) => { onSelect(day); setPage(null); }} version={calendarVersion} archived={archived} />}
+          </form> : page === "sort" ? <div className="mobile-site-tools-items mobile-notes-sort-items">
+            {sortOptions.map((option) => <button key={option} type="button" aria-pressed={sort === option} onClick={() => { onSortChange(option); setPage(null); }}>
+              <span>{sortLabels[option]}</span>{sort === option && <Check size={16} aria-hidden="true" />}
+            </button>)}
+          </div> : <NoteCalendar mobile query={calendarQuery} selected={selected} onSelect={(day) => { onSelect(day); setPage(null); }} version={calendarVersion} archived={archived} />}
         </>}
       </Popover.Content>
     </Popover.Portal>
   </Popover.Root>;
 }
 
-export function NotesPanel({ version, onChange, searchRef, active, scrollRef, mobileToolsSlot, mobileToolsKey }: {
-  version: number; onChange: () => void; searchRef: Ref<ExpandableSearchHandle>; active: boolean; scrollRef: RefObject<HTMLDivElement | null>; mobileToolsSlot: HTMLDivElement | null; mobileToolsKey: string;
+export function NotesPanel({ version, onChange, searchRef, active, scrollRef, mobileToolsSlot, mobileToolsKey, wide, onToggleWide }: {
+  version: number; onChange: () => void; searchRef: Ref<ExpandableSearchHandle>; active: boolean; scrollRef: RefObject<HTMLDivElement | null>; mobileToolsSlot: HTMLDivElement | null; mobileToolsKey: string; wide: boolean; onToggleWide: () => void;
 }) {
   const [draft, setDraft] = useState(emptyNoteDraft);
   const [composeDialog, setComposeDialog] = useState({ open: false, x: 0, y: 0 });
   const [edit, setEdit] = useState<{ note: Note; draft: NoteDraft }>();
+  const [editSession, setEditSession] = useState(0);
   const [saving, setSaving] = useState<number | "new">(); const [opening, setOpening] = useState<number>();
   const [notice, setNotice] = useState("");
   const [query, setQuery] = useState(""); const [search, setSearch] = useState(""); const [selected, setSelected] = useState<Day | null>(null);
+  const [sort, setSort] = useState<NoteSort>("updated"); const [sortOpen, setSortOpen] = useState(false);
+  const [viewMode, setViewMode] = useState<ViewMode>("lines");
+  const [ignoreTooltipFocus, setIgnoreTooltipFocus] = useState(false);
   const [page, setPage] = useState(emptyPage); const [pageKey, setPageKey] = useState(""); const [pageFilter, setPageFilter] = useState<string>(); const [loadError, setLoadError] = useState("");
   const [pagination, setPagination] = useState<{ page: NotesPage; error?: string }>();
-  const [reader, setReader] = useState<Note>(); const [deleteTarget, setDeleteTarget] = useState<number>(); const [deleting, setDeleting] = useState(false);
+  const [reader, setReader] = useState<Note>(); const [readerOpen, setReaderOpen] = useState(false); const [deleteTarget, setDeleteTarget] = useState<number>(); const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState(""); const [listError, setListError] = useState(""); const [retry, setRetry] = useState(0);
+  const [unpinNote, setUnpinNote] = useState<Note>();
   const [accessTarget, setAccessTarget] = useState<{ mode: NoteAccessAction; note: Note; trigger: HTMLButtonElement | null }>();
   const [menu, setMenu] = useState<{ id: number; boundary: HTMLDivElement | null }>();
   const [shareDialogNoteId, setShareDialogNoteId] = useState<number | null>(null);
@@ -208,12 +227,17 @@ export function NotesPanel({ version, onChange, searchRef, active, scrollRef, mo
   const docked = useNoteComposerDock(active && !archived, scrollRef, composerSlot, launcher);
   const listRequest = useRef<{ controller: AbortController; filter: string } | null>(null);
   const [calendarRevision, setCalendarRevision] = useState(0);
+  const [noteScanId, setNoteScanId] = useState<number | null>(null);
+  const noteScanToken = useRef(0);
+  const noteScanClear = useRef<(() => void) | undefined>(undefined);
+  useEffect(() => () => noteScanClear.current?.(), []);
   const moreRequest = useRef<AbortController | null>(null);
   const moreMarker = useRef<HTMLDivElement>(null);
   const params = new URLSearchParams();
   if (archived) params.set("archived", "1");
   if (search) params.set("q", search);
   if (selected) { params.set("from", String(selected.start)); params.set("to", String(selected.end)); }
+  if (sort !== "updated") params.set("sort", sort);
   const filter = params.toString(); const key = `${version}:${retry}:${filter}`;
   const cursor = key === pageKey ? page.nextCursor : null;
   const moreStatus = cursor && pagination?.page === page ? pagination : undefined;
@@ -230,7 +254,7 @@ export function NotesPanel({ version, onChange, searchRef, active, scrollRef, mo
   useLayoutEffect(() => {
     const controller = new AbortController();
     listRequest.current = { controller, filter };
-    void notesRequest<NotesPage>(`?${filter}`, { signal: controller.signal }).then((result) => {
+    void notesRequest<NotesPage>(filter ? `?${filter}` : "", { signal: controller.signal }).then((result) => {
       if (!controller.signal.aborted) { setPage(result); setLoadError(""); setPageKey(key); setPageFilter(filter); }
     }).catch((error) => {
       if (!controller.signal.aborted) { setPage(emptyPage); setLoadError(explain(error)); setPageKey(key); setPageFilter(filter); }
@@ -269,11 +293,17 @@ export function NotesPanel({ version, onChange, searchRef, active, scrollRef, mo
   }, [active, cursor, loadMore, more, moreError, scrollRef]);
   function changeComposeDialog(open: boolean) {
     if (open) setDraft((current) => current.preview ? { ...current, preview: false } : current);
+    if (!open) setIgnoreTooltipFocus(true);
     const rect = launcher.current?.getBoundingClientRect();
     setComposeDialog((current) => rect?.width && rect.height
       ? { open, x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 }
       : { ...current, open });
   }
+  useEffect(() => {
+    if (!ignoreTooltipFocus) return;
+    const timer = setTimeout(() => setIgnoreTooltipFocus(false), 300);
+    return () => clearTimeout(timer);
+  }, [ignoreTooltipFocus]);
   function stopTimelineRequests() {
     if (listRequest.current?.filter === filter) listRequest.current.controller.abort();
     moreRequest.current?.abort(); moreRequest.current = null;
@@ -284,7 +314,7 @@ export function NotesPanel({ version, onChange, searchRef, active, scrollRef, mo
     setPage((current) => ({ ...current, items: search ? current.items.filter((item) => item.id !== id)
       : current.items.map((item) => item.id === id
         ? { ...item, body: "", attachments: [], truncated: false, locked: true, ...settings } : item) }));
-    setReader((current) => current?.id === id ? undefined : current);
+    if (reader?.id === id) setReaderOpen(false);
   }
   function openAccessDialog(note: Note, mode: NoteAccessAction, trigger = activeMenu.current?.querySelector<HTMLButtonElement>(".notes-icon") ?? null) {
     setAccessTarget({ mode, note, trigger });
@@ -333,6 +363,82 @@ export function NotesPanel({ version, onChange, searchRef, active, scrollRef, mo
     setEdit(undefined);
     requestAnimationFrame(() => timelineRef.current?.querySelector<HTMLButtonElement>(`[data-note-id="${id}"] .notes-note-actions > button`)?.focus({ preventScroll: true }));
   }
+  function revealNoteInTimeline(id: number) {
+    const container = scrollRef.current;
+    const target = timelineRef.current?.querySelector<HTMLElement>(`[data-note-id="${id}"]`);
+    if (!container || !target) return;
+    const reduceMotion = document.documentElement.dataset.motion === "off" || window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const panel = container.getBoundingClientRect();
+    const item = target.getBoundingClientRect();
+    const origin = container.scrollTop;
+    const top = origin + item.top - panel.top - 12;
+    const distance = Math.abs(top - origin);
+    const smooth = !reduceMotion && distance >= 2;
+    container.scrollTo({ top, behavior: smooth ? "smooth" : "auto" });
+    noteScanClear.current?.();
+    setNoteScanId(null);
+    if (reduceMotion) {
+      noteScanClear.current = undefined;
+      return;
+    }
+    const token = ++noteScanToken.current;
+    let frame = 0;
+    let timer = 0;
+    let fallback = 0;
+    let played = false;
+    let idle = 0;
+    let last = origin;
+    const play = (force = false) => {
+      if (played || token !== noteScanToken.current) return;
+      const current = container.scrollTop;
+      const arrived = Math.abs(current - top) < 2;
+      const mostlyDone = Math.abs(current - origin) >= distance * 0.92;
+      if (smooth && !force && !arrived && !mostlyDone) return;
+      played = true;
+      cancelAnimationFrame(frame);
+      window.clearTimeout(fallback);
+      container.removeEventListener("scrollend", onScrollEnd);
+      frame = requestAnimationFrame(() => {
+        if (token !== noteScanToken.current) return;
+        setNoteScanId(id);
+        timer = window.setTimeout(() => {
+          if (token !== noteScanToken.current) return;
+          setNoteScanId(null);
+        }, 900);
+      });
+    };
+    const onScrollEnd = () => play(false);
+    noteScanClear.current = () => {
+      played = true;
+      cancelAnimationFrame(frame);
+      window.clearTimeout(timer);
+      window.clearTimeout(fallback);
+      container.removeEventListener("scrollend", onScrollEnd);
+    };
+    if (!smooth) {
+      play();
+      return;
+    }
+    const watch = () => {
+      if (token !== noteScanToken.current) return;
+      const current = container.scrollTop;
+      const delta = Math.abs(current - last);
+      last = current;
+      if (delta > 0.5) idle = 0;
+      else idle += 1;
+      const arrived = Math.abs(current - top) < 2;
+      const mostlyDone = Math.abs(current - origin) >= distance * 0.92;
+      if (arrived || (mostlyDone && idle >= 3)) {
+        play();
+        return;
+      }
+      frame = requestAnimationFrame(watch);
+    };
+    container.addEventListener("scrollend", onScrollEnd);
+    fallback = window.setTimeout(() => play(true), 1400);
+    frame = requestAnimationFrame(watch);
+  }
+
   async function openNote(id: number, action: "edit" | "read") {
     if (opening !== undefined || saving !== undefined) return;
     setMenu(undefined); setListError("");
@@ -340,10 +446,14 @@ export function NotesPanel({ version, onChange, searchRef, active, scrollRef, mo
     setOpening(id);
     try {
       const note = await notesRequest<Note>(`/${id}`);
-      if (action === "read") { setReader(note); return; }
-      setEdit({ note, draft: { body: note.body, attachments: note.attachments.map((item) => ({ ...item, kind: "note" })), preview: false } });
+      if (action === "read") { setReader(note); setReaderOpen(true); return; }
+      setEdit({ note, draft: { body: note.body, title: note.title, attachments: note.attachments.map((item) => ({ ...item, kind: "note" })), preview: false } });
+      setEditSession((value) => value + 1);
       setNotice("");
-    } catch (error) { setListError(explain(error)); }
+    } catch (error) {
+      if (error instanceof ApiError && error.code === "NOTE_LOCKED") toast.warning(explain(error));
+      else setListError(explain(error));
+    }
     finally { setOpening(undefined); }
   }
   async function organizeNote(note: Note, action: "pin" | "archive") {
@@ -360,7 +470,10 @@ export function NotesPanel({ version, onChange, searchRef, active, scrollRef, mo
       setMenu(undefined);
       setNotice("pinned" in change ? (change.pinned ? "笔记已置顶" : "已取消置顶") : (change.archived ? "笔记已归档" : "笔记已恢复"));
       onChange();
-    } catch (error) { setListError(explain(error)); }
+    } catch (error) {
+      if (error instanceof ApiError && error.code === "NOTE_LOCKED") toast.warning(explain(error));
+      else setListError(explain(error));
+    }
     finally { setOrganizing(false); }
   }
   function toggleArchive() {
@@ -377,6 +490,32 @@ export function NotesPanel({ version, onChange, searchRef, active, scrollRef, mo
     } catch (error) { setDeleteError(explain(error)); }
     finally { setDeleting(false); }
   }
+  // Lock a card without prompting: reuse the note's existing access hint.
+  async function lockNoteDirectly(note: Note) {
+    if (saving !== undefined || opening !== undefined || organizing) return;
+    setOrganizing(true); setListError(""); setNotice("");
+    try {
+      const result = await notesRequest<Pick<Note, "accessHint">>(`/${note.id}/lock`, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ accessHint: note.accessHint ?? "" }),
+      });
+      hideNote(note.id, result);
+      setNotice("笔记已锁定");
+    } catch (error) {
+      if (error instanceof ApiError && error.code === "NOTE_LOCKED") toast.info(explain(error));
+      else setListError(explain(error));
+    } finally { setOrganizing(false); }
+  }
+  async function reorderNotes(ids: number[]) {
+    try {
+      // Locked notes are skipped server-side, so one request can update the whole page.
+      await reorderNotesRequest(ids);
+    } catch (error) {
+      toast.error(explain(error));
+    } finally {
+      onChange();
+    }
+  }
 
   // A same-filter refresh should not collapse the timeline and reset its scroll position.
   const loading = filter !== pageFilter || (!!loadError && key !== pageKey);
@@ -390,10 +529,10 @@ export function NotesPanel({ version, onChange, searchRef, active, scrollRef, mo
   return <>
   {active && mobileToolsSlot && createPortal(<MobileNotesTools key={mobileToolsKey} triggerRef={mobileToolsTrigger} searchRef={mobileSearch}
     query={query} onQueryChange={setQuery} onSearch={(value) => setSearch(value.trim())} archived={archived} onArchive={toggleArchive}
-    busy={actionBusy} selected={selected} onSelect={setSelected} calendarQuery={search} calendarVersion={version + calendarRevision} />, mobileToolsSlot)}
-  {active && !loading && page.items.length > 0 && <NotePreviewIndex notes={page.items} scrollRef={scrollRef} timelineRef={timelineRef} notesRailRef={rail} />}
+    busy={actionBusy} selected={selected} onSelect={setSelected} calendarQuery={search} calendarVersion={version + calendarRevision} sort={sort} onSortChange={setSort} />, mobileToolsSlot)}
+  {active && !loading && page.items.length > 0 && <NotePreviewIndex notes={page.items} scrollRef={scrollRef} timelineRef={timelineRef} notesRailRef={rail} viewMode={viewMode} onModeChange={setViewMode} wide={wide} onToggleWide={onToggleWide} onOpenNote={revealNoteInTimeline} />}
   <section className="notes-module" aria-label="随手记">
-    <div className="notes-layout" data-archived={archived}>
+    <div className="notes-layout" data-archived={archived} data-view={viewMode}>
       <h1 className="notes-heading">{archived ? "已归档笔记" : "随手记"}</h1>
       <div className="notes-compose-slot" hidden={archived} ref={composerSlot}>
         <NoteComposer {...newComposerProps} onSaved={(result) => saved(false, result)} />
@@ -401,12 +540,22 @@ export function NotesPanel({ version, onChange, searchRef, active, scrollRef, mo
       <aside ref={rail} className="notes-rail" aria-label="笔记工具">
         <Dialog open={active && !archived && composeDialog.open} onOpenChange={(open) => { if (saving !== "new") changeComposeDialog(open); }}>
           <div className="notes-rail-toolbar">
-            {!archived && <Tooltip content="新建笔记" side="bottom"><DialogTrigger asChild>
-              <button ref={launcher} type="button" className="notes-compose-launcher" data-docked={docked} aria-label="新建笔记" disabled={actionBusy}><Plus size={19} aria-hidden="true" /></button>
+            {!archived && <Tooltip content="编辑笔记" side="bottom" ignoreFocus={ignoreTooltipFocus}><DialogTrigger asChild>
+              <button ref={launcher} type="button" className="notes-compose-launcher" data-docked={docked} aria-label="编辑笔记" disabled={actionBusy}><Pencil size={15} aria-hidden="true" /></button>
             </DialogTrigger></Tooltip>}
             <div className="panel-search-actions">
-              <ExpandableSearch ref={desktopSearch} subject="笔记" placeholder="搜索笔记正文…" value={query} maxLength={200} onValueChange={setQuery} triggerTooltip clearLabel="清空笔记搜索" onClear={() => { setQuery(""); setSearch(""); }} />
-              <Tooltip content={archiveLabel} side="bottom"><Button ref={archiveToggle} type="button" variant="ghost" size="sm" disabled={actionBusy} onClick={toggleArchive}>{archived ? <ChevronLeft size={15} aria-hidden="true" /> : <Archive size={15} aria-hidden="true" />}{archiveLabel}</Button></Tooltip>
+              <ExpandableSearch ref={desktopSearch} subject="笔记" placeholder="搜索笔记…" value={query} maxLength={200} onValueChange={setQuery} triggerTooltip clearLabel="清空笔记搜索" onClear={() => { setQuery(""); setSearch(""); }} />
+              <Popover.Root open={sortOpen} onOpenChange={setSortOpen}>
+                <Tooltip content="排序" side="bottom"><Popover.Trigger asChild>
+                  <Button type="button" variant="ghost" size="sm" aria-label="排序笔记" data-active={sort !== "updated" || undefined}><SortDesc size={15} aria-hidden="true" /></Button>
+                </Popover.Trigger></Tooltip>
+                <Popover.Portal>
+                  <Popover.Content className="notes-sort-menu" aria-label="排序方式" align="end" sideOffset={5} collisionPadding={10}>
+                    {sortOptions.map((option) => <button key={option} type="button" role="menuitem" data-selected={sort === option || undefined} onClick={() => { setSort(option); setSortOpen(false); }}>{sortLabels[option]}</button>)}
+                  </Popover.Content>
+                </Popover.Portal>
+              </Popover.Root>
+              <Tooltip content={archiveLabel} side="bottom"><Button ref={archiveToggle} type="button" variant="ghost" size="sm" aria-label={archiveLabel} disabled={actionBusy} onClick={toggleArchive}>{archived ? <ChevronLeft size={15} aria-hidden="true" /> : <Archive size={15} aria-hidden="true" />}</Button></Tooltip>
             </div>
           </div>
           <DialogContent className="notes-compose-dialog" overlayClassName="notes-compose-overlay"
@@ -427,6 +576,7 @@ export function NotesPanel({ version, onChange, searchRef, active, scrollRef, mo
           </DialogContent>
         </Dialog>
         <NoteCalendar query={search} selected={selected} onSelect={setSelected} version={version + calendarRevision} archived={archived} />
+        {page.items.length > 0 && <div className="notes-card-dock-wrap" data-hidden={viewMode !== "cards" ? "true" : undefined}><NoteCardDock className="notes-card-dock" notes={page.items} busy={actionBusy} onOpenNote={(id) => revealNoteInTimeline(id)} onTogglePin={(item) => { const note = page.items.find((n) => n.id === item.id); if (note) setUnpinNote(note); }} onToggleLock={(item, trigger) => { const note = page.items.find((n) => n.id === item.id); if (!note) return; if (note.locked) openAccessDialog(note, "unlock", trigger); else void lockNoteDirectly(note); }} onReorder={reorderNotes} /></div>}
       </aside>
       <p className="sr-only" role="status">{notice}</p>
       <section ref={timelineRef} className="notes-timeline" aria-label={archived ? "已归档笔记列表" : "笔记时间轴"} aria-busy={loading}>
@@ -435,16 +585,16 @@ export function NotesPanel({ version, onChange, searchRef, active, scrollRef, mo
         {loading ? <p className="notes-state" role="status"><Loader2 size={17} className="spin" />正在加载笔记…</p> : loadError ? <div className="notes-state" role="alert">{loadError}<Button size="sm" variant="ghost" onClick={() => setRetry(retry + 1)}>重试</Button></div>
           : !page.items.length && (archived || search || selected) ? <p className="notes-state">{search || selected ? "没有符合条件的笔记" : "还没有归档的笔记"}</p>
           : page.items.map((note, index) => {
-            const date = new Date(note.updatedAt); const day = noteDayKey(date);
+            const date = new Date(note.updatedAt); const groupDate = sort === "created" ? new Date(note.createdAt) : date; const day = noteDayKey(groupDate);
             const hasBody = noteBodyPresent(note.body);
             const editing = !note.locked && edit?.note.id === note.id ? edit : undefined;
             const menuOpen = menu?.id === note.id;
-            const newDay = day !== priorDay || note.pinned !== priorPinned; priorDay = day; priorPinned = note.pinned;
+            const newDay = (sort === "updated" || sort === "created") && (day !== priorDay || note.pinned !== priorPinned); priorDay = day; priorPinned = note.pinned;
             return <div key={note.id}>
-              {newDay && <h2 className="notes-day"><time dateTime={day}>{dayLabel.format(date)}</time></h2>}
-              <article className="note-card" data-note-id={note.id} tabIndex={-1}
+              {newDay && <h2 className="notes-day"><time dateTime={day}>{dayLabel.format(groupDate)}</time></h2>}
+              <article className={noteScanId === note.id ? "note-card note-card-scan" : "note-card"} data-note-id={note.id} tabIndex={-1}
                 style={{ "--card-delay": `${Math.min(index % NOTES_PAGE_SIZE, 7) * 45}ms` } as CSSProperties}>
-                <div className="note-card-heading"><div className="note-card-meta"><time dateTime={date.toISOString()}>{noteTimeLabel(date)}</time>{note.pinned && <Tooltip content="取消置顶"><button type="button" className="note-pinned" aria-label="取消置顶" disabled={actionBusy} onClick={() => void organizeNote(note, "pin")}><Pin size={12} aria-hidden="true" />置顶</button></Tooltip>}{note.passwordMode && !note.locked && <span className="note-unlocked-label"><LockKeyholeOpen size={13} aria-hidden="true" />已解锁</span>}</div>{!editing && !note.locked && <div className="notes-note-actions" ref={menuOpen ? activeMenu : undefined}>
+                <div className="note-card-heading"><div className="note-card-heading-main">{!editing && <div className="note-card-title-inline">{note.title || noteTitle(note.body)}</div>}{!editing && <div className="note-card-meta"><time dateTime={date.toISOString()}>{noteTimeLabel(date)}</time>{note.pinned && <Tooltip content="取消置顶"><button type="button" className="note-pinned" aria-label="取消置顶" disabled={actionBusy} onClick={() => void organizeNote(note, "pin")}><Pin size={12} aria-hidden="true" />置顶</button></Tooltip>}{note.passwordMode && !note.locked && <span className="note-unlocked-label"><LockKeyholeOpen size={13} aria-hidden="true" />已解锁</span>}</div>}</div>{!editing && !note.locked && <div className="notes-note-actions" ref={menuOpen ? activeMenu : undefined}>
                   <Popover.Root open={menuOpen} onOpenChange={(open) => {
                     if (open) setMenu({ id: note.id, boundary: scrollRef.current });
                     else setMenu((current) => current?.id === note.id ? undefined : current);
@@ -475,7 +625,7 @@ export function NotesPanel({ version, onChange, searchRef, active, scrollRef, mo
                   </span>
                   <Button className="notes-unlock-button" size="sm" variant="secondary" aria-haspopup="dialog" aria-describedby={`note-lock-label-${note.id}`} disabled={actionBusy}
                     onClick={(event) => openAccessDialog(note, "unlock", event.currentTarget)}>解锁笔记</Button>
-                </div> : editing ? <NoteComposer draft={editing.draft} edit={{ id: note.id, revision: editing.note.updatedAt, passwordMode: editing.note.passwordMode }}
+                </div> : editing ? <NoteComposer key={editSession} draft={editing.draft} edit={{ id: note.id, revision: editing.note.updatedAt, passwordMode: editing.note.passwordMode }}
                   busy={actionBusy} saving={saving === note.id} onSavingChange={(value) => setSaving(value ? note.id : undefined)}
                   onDraftChange={(update) => setEdit((current) => current?.note.id === note.id ? { ...current, draft: update(current.draft) } : current)}
                   onSaved={(result) => saved(true, result)} onCancel={() => cancelEdit(note.id)} /> : <>
@@ -496,8 +646,9 @@ export function NotesPanel({ version, onChange, searchRef, active, scrollRef, mo
     {accessTarget && <NotePasswordDialog mode={accessTarget.mode} currentMode={accessTarget.note.passwordMode} currentHint={accessTarget.note.accessHint ?? ""}
       trigger={accessTarget.trigger} onClose={() => setAccessTarget(undefined)} onSubmit={submitAccess} />}
     {shareDialogNoteId !== null && <NoteShareDialog noteId={shareDialogNoteId} open onClose={() => setShareDialogNoteId(null)} />}
-    <Dialog open={!!reader} onOpenChange={(open) => { if (!open) setReader(undefined); }}><DialogContent className="notes-read-dialog"><DialogHeader title="笔记全文" /><div className="notes-read-body">{reader && <NoteMarkdown body={reader.body} />}</div></DialogContent></Dialog>
+    <Dialog open={readerOpen} onOpenChange={setReaderOpen}><DialogContent className="notes-read-dialog"><DialogHeader title={reader ? reader.title || noteTitle(reader.body) : "笔记全文"} /><div className="notes-read-body">{reader && <NoteMarkdown body={reader.body} />}</div></DialogContent></Dialog>
     <Dialog open={deleteTarget !== undefined} onOpenChange={(open) => { if (!open && !deleting) setDeleteTarget(undefined); }}><DialogContent><DialogHeader title="删除笔记？" description="正文和关联附件会一起删除，无法撤销。" />{deleteError && <p className="notes-error" role="alert">{deleteError}</p>}<div className="notes-delete-actions"><Button variant="secondary" disabled={deleting} onClick={() => setDeleteTarget(undefined)}>取消</Button><Button variant="destructive" disabled={deleting} onClick={() => void removeNote()}>{deleting ? "正在删除" : "删除笔记"}</Button></div></DialogContent></Dialog>
+    <Dialog open={unpinNote !== undefined} onOpenChange={(open) => { if (!open) setUnpinNote(undefined); }}><DialogContent><DialogHeader title="取消置顶？" description="这篇笔记将不再置顶显示。" /><div className="notes-delete-actions"><Button variant="secondary" onClick={() => setUnpinNote(undefined)}>取消</Button><Button disabled={actionBusy} onClick={() => { const target = unpinNote; setUnpinNote(undefined); if (target) void organizeNote(target, "pin"); }}>取消置顶</Button></div></DialogContent></Dialog>
   </section>
   </>;
 }

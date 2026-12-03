@@ -22,6 +22,24 @@ const attachmentUrl = (id: MemoAttachment["id"]) => `/api/memo/attachments/${id}
 const message = (error: unknown) => error instanceof Error ? error.message : "备忘录保存失败，请重试";
 const motionEnabled = () => !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
+function readStoredFrame(key: string): { position: Point; size: Size } | null {
+  try {
+    const raw = localStorage.getItem(key);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { position?: Point; size?: Size };
+    const position = parsed.position;
+    const size = parsed.size;
+    if (!position || !size) return null;
+    if (![position.x, position.y, size.width, size.height].every((value) => typeof value === "number" && Number.isFinite(value))) return null;
+    return { position: { x: position.x, y: position.y }, size: { width: size.width, height: size.height } };
+  } catch {
+    return null;
+  }
+}
+function writeStoredFrame(key: string, frame: { position: Point; size: Size }) {
+  try { localStorage.setItem(key, JSON.stringify(frame)); } catch { /* Window geometry is optional when browser storage is unavailable. */ }
+}
+
 const DROP_EXTENSIONS = new Set([
   "png", "jpg", "jpeg", "gif", "webp", "avif", "bmp", "ico", "heic", "heif", "svg", "tif", "tiff",
   "pdf", "txt", "md", "markdown", "csv", "json", "xml", "html", "htm", "rtf", "log", "yaml", "yml",
@@ -138,18 +156,21 @@ export function Memo({ userId, onLogin, ref, locking = false, onNoteSaved }: { u
   const queue = useRef<Promise<void>>(Promise.resolve()); const active = useRef(true);
   const pending = useRef(0); const saveTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const viewKey = `mist-memo-expanded:${userId ?? "local"}`;
+  const frameKey = `mist-memo-frame:${userId ?? "local"}`;
 
   const expandMemo = useCallback((animate = true) => {
     expansionOrigin.current = animate ? panel.current!.getBoundingClientRect() : null;
-    const previous = expandedFrame.current;
-    const width = Math.min(previous?.size.width ?? (window.innerWidth <= 760 ? 320 : 344), 640, window.innerWidth - 16);
-    const height = Math.min(previous?.size.height ?? 350, 640, window.innerHeight - 16);
+    const previous = expandedFrame.current ?? readStoredFrame(frameKey);
+    const maxWidth = Math.min(640, window.innerWidth - 16);
+    const maxHeight = Math.min(640, window.innerHeight - 16);
+    const width = Math.max(Math.min(280, maxWidth), Math.min(previous?.size.width ?? (window.innerWidth <= 760 ? 320 : 344), maxWidth));
+    const height = Math.max(Math.min(280, maxHeight), Math.min(previous?.size.height ?? 350, maxHeight));
     const origin = previous?.position ?? { x: (window.innerWidth - width) / 2, y: (window.innerHeight - height) / 2 };
     setSize({ width, height });
     setPosition({ x: Math.max(8, Math.min(origin.x, window.innerWidth - width - 8)), y: Math.max(8, Math.min(origin.y, window.innerHeight - height - 8)) });
     setMinimized(false);
     try { localStorage.setItem(viewKey, "true"); } catch { /* Window preferences are optional when browser storage is unavailable. */ }
-  }, [viewKey]);
+  }, [viewKey, frameKey]);
 
   useEffect(() => {
     let frame: number | undefined;
@@ -157,6 +178,14 @@ export function Memo({ userId, onLogin, ref, locking = false, onNoteSaved }: { u
     catch { /* Keep the default collapsed state when browser storage is unavailable. */ }
     return () => { if (frame !== undefined) cancelAnimationFrame(frame); };
   }, [viewKey, expandMemo]);
+
+  useEffect(() => {
+    if (minimized || !position || !size) return;
+    const persist = () => writeStoredFrame(frameKey, { position, size });
+    const timer = setTimeout(persist, 150);
+    window.addEventListener("pagehide", persist);
+    return () => { clearTimeout(timer); window.removeEventListener("pagehide", persist); };
+  }, [minimized, position, size, frameKey]);
 
   const animatePanel = useCallback((frames: Keyframe[], onFinish?: () => void, duration = 440) => {
     const element = panel.current!;

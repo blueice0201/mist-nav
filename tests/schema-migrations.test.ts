@@ -18,6 +18,8 @@ test("phase 1 is the current schema without the site monitor column", () => {
     phaseOne.pragma("foreign_keys = ON");
     createDatabaseSchema(phaseOne, limits);
     phaseOne.exec("ALTER TABLE sites DROP COLUMN monitor");
+    phaseOne.exec("ALTER TABLE notes DROP COLUMN title");
+    phaseOne.exec("ALTER TABLE notes DROP COLUMN weigh");
     assert.equal(inventoriesMatch(inventoryFromSchemaSql(files.schemaSql), readInventory(latest)), true);
     assert.equal(inventoriesMatch(inventoryFromSchemaSql(files.baselineSql), readInventory(phaseOne)), true);
     assert.equal(inventoriesMatch(inventoryFromSchemaSql(files.schemaSql), readInventory(phaseOne)), false);
@@ -30,16 +32,16 @@ test("phase 1 is the current schema without the site monitor column", () => {
 test("upgrade plan stamps the latest schema and migrates phase 1", () => {
   const migrations = files.migrations.map(({ name, version }) => ({ name, version }));
   const latest = planSchemaUpgrade({ hasApplicationTables: true, hasMetadata: false, appliedVersions: [], baselineName: null, matchesLatest: true, matchesBaseline: false, migrations });
-  assert.deepEqual(latest.stamp.map((stamp) => stamp.version), [1, 2]);
+  assert.deepEqual(latest.stamp.map((stamp) => stamp.version), [1, 2, 3]);
   assert.deepEqual(latest.execute, []);
   const phaseOne = planSchemaUpgrade({ hasApplicationTables: true, hasMetadata: false, appliedVersions: [], baselineName: null, matchesLatest: false, matchesBaseline: true, migrations });
   assert.deepEqual(phaseOne.stamp, [{ version: 1, name: "schema.sql" }]);
-  assert.deepEqual(phaseOne.execute.map((migration) => migration.name), ["0002_site_monitor.sql"]);
+  assert.deepEqual(phaseOne.execute.map((migration) => migration.name), ["0002_site_monitor.sql", "0003_notes_title_weigh.sql"]);
   const recorded = planSchemaUpgrade({ hasApplicationTables: true, hasMetadata: true, appliedVersions: [1], baselineName: "schema.sql", matchesLatest: false, matchesBaseline: true, migrations });
-  assert.deepEqual(recorded.execute.map((migration) => migration.version), [2]);
+  assert.deepEqual(recorded.execute.map((migration) => migration.version), [2, 3]);
   const current = planSchemaUpgrade({ hasApplicationTables: true, hasMetadata: true, appliedVersions: [1], baselineName: "schema.sql", matchesLatest: true, matchesBaseline: false, migrations });
   assert.deepEqual(current.execute, []);
-  assert.deepEqual(current.stamp.map((stamp) => stamp.version), [2]);
+  assert.deepEqual(current.stamp.map((stamp) => stamp.version), [2, 3]);
   const unknown = planSchemaUpgrade({ hasApplicationTables: true, hasMetadata: false, appliedVersions: [], baselineName: null, matchesLatest: false, matchesBaseline: false, migrations });
   assert.equal(unknown.action, "reject");
 });

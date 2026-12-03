@@ -204,6 +204,7 @@ function createNotesSchema(sqlite: Database.Database) {
       user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
       body TEXT NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,
       ${notePinnedColumn}, ${noteArchivedColumn}, ${noteAccessPasswordColumn},
+      title TEXT NOT NULL DEFAULT '', weigh INTEGER NOT NULL DEFAULT 0,
       UNIQUE (id, user_id)
     );
     ${notesTimelineIndex};

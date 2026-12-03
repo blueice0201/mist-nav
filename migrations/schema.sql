@@ -143,6 +143,8 @@ CREATE TABLE notes (
   pinned INTEGER NOT NULL DEFAULT 0 CHECK(pinned IN (0, 1)),
   archived_at INTEGER CHECK(archived_at IS NULL OR pinned = 0),
   access_password TEXT,
+  title TEXT NOT NULL DEFAULT '',
+  weigh INTEGER NOT NULL DEFAULT 0,
   UNIQUE (id, user_id)
 );
 

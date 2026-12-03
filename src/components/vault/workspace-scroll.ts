@@ -58,9 +58,8 @@ export function useWorkspaceCategory(
       const isSticky = !atScrollEdge(top) && toolbarAnchor.getBoundingClientRect().bottom <= viewportTop + .5;
       const toolbarHeight = toolbar.offsetHeight;
       if (results) {
-        // Hide results behind the sticky controls without painting a background over the workspace.
-        const overlap = isSticky ? viewportTop + toolbarHeight - results.getBoundingClientRect().top : 0;
-        results.style.clipPath = overlap > 0 ? `inset(${overlap}px -24px -24px)` : "";
+        // Intentionally no dynamic clipPath here: cropping the top of the results area made the
+        // first row of sites look blank whenever the sticky toolbar passed the top edge on scroll.
       }
       if (!groups) return;
       const manual = manualSelection.current;

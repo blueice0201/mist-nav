@@ -1,17 +1,18 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ClipboardEvent, type DragEvent, type FormEvent, type KeyboardEvent } from "react";
-import { FileUp, Loader2, LockKeyhole, Paperclip, Send } from "lucide-react";
+import { CircleHelp, FileUp, Loader2, LockKeyhole, Paperclip, Send } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Tooltip } from "@/components/ui/tooltip";
 import { memoSize } from "@/lib/memo";
-import { noteAttachmentUrl, noteBodyPresent, noteFileError, type NoteAccessChanges, type NoteDraftAttachment, type NotePasswordMode, type NoteSaveResult } from "@/lib/notes";
+import { generateNoteTitle, noteAttachmentUrl, noteBodyPresent, noteFileError, type NoteAccessChanges, type NoteDraftAttachment, type NotePasswordMode, type NoteSaveResult } from "@/lib/notes";
 import { writeNote } from "@/lib/notes-client";
 import { MAX_ATTACHMENT_FILE_SIZE, PRIVATE_ATTACHMENT_COUNT, PRIVATE_ATTACHMENT_TOTAL_SIZE } from "@/lib/private-attachments";
 import { NoteAttachmentChip } from "./note-attachments";
 import { NotePasswordDialog } from "./note-password-dialog";
 import { NoteMarkdown } from "./note-content";
+import { NoteMarkdownGuide } from "./note-markdown-guide";
 
-export type NoteDraft = { body: string; attachments: NoteDraftAttachment[]; preview: boolean } & NoteAccessChanges;
-export const emptyNoteDraft: NoteDraft = { body: "", attachments: [], preview: false };
+export type NoteDraft = { body: string; title: string; attachments: NoteDraftAttachment[]; preview: boolean } & NoteAccessChanges;
+export const emptyNoteDraft: NoteDraft = { body: "", title: "", attachments: [], preview: false };
 
 const DROP_EXTENSIONS = new Set(["png", "jpg", "jpeg", "gif", "webp", "avif", "bmp", "ico", "heic", "heif", "svg", "pdf", "txt", "md", "markdown", "csv", "json", "xml", "rtf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "zip", "rar", "7z", "tar", "gz", "mp3", "wav", "m4a", "aac", "ogg", "flac", "mp4", "m4v", "mov", "webm", "ogv"]);
 const DROP_TYPES = ["image/", "audio/", "video/", "text/", "application/pdf", "application/json", "application/xml", "application/rtf", "application/zip", "application/x-zip-compressed", "application/x-rar-compressed", "application/x-7z-compressed", "application/gzip", "application/x-tar", "application/msword", "application/vnd.openxmlformats-officedocument.", "application/vnd.ms-"];
@@ -25,10 +26,14 @@ export function NoteComposer({ draft, onDraftChange, edit, busy, saving, onSavin
   edit?: { id: number; revision: number; passwordMode: NotePasswordMode | null }; busy: boolean; saving: boolean;
   onSavingChange: (saving: boolean) => void; onSaved: (result: NoteSaveResult) => void; onCancel?: () => void;
 }) {
-  const { body, attachments, preview, accessPassword, accessHint } = draft;
+  const { body, title, attachments, preview, accessPassword, accessHint } = draft;
   const passwordMode = accessPassword === undefined ? edit?.passwordMode ?? null
     : accessPassword === null ? null : accessPassword === "" ? "login" : "custom";
+  function handleTitleKeyDown(event: KeyboardEvent<HTMLInputElement>) {
+    if (event.key === "Enter") event.preventDefault();
+  }
   const [passwordTrigger, setPasswordTrigger] = useState<HTMLButtonElement | null>(null);
+  const [guideOpen, setGuideOpen] = useState(false);
   const [error, setError] = useState("");
   const [dragOver, setDragOver] = useState(false);
   const textarea = useRef<HTMLTextAreaElement>(null);
@@ -72,7 +77,8 @@ export function NoteComposer({ draft, onDraftChange, edit, busy, saving, onSavin
     const invalid = noteFileError(attachments);
     if (invalid) { setError(invalid); return; }
     onSavingChange(true); setError(""); importGeneration.current++;
-    try { onSaved(await writeNote(body, attachments, edit, { accessPassword, accessHint })); }
+    const finalTitle = edit ? title : generateNoteTitle(body);
+    try { onSaved(await writeNote(body, attachments, edit, { accessPassword, accessHint }, finalTitle)); }
     catch (error) { setError(error instanceof Error ? error.message : "操作未完成，请重试"); }
     finally { onSavingChange(false); }
   }
@@ -156,7 +162,15 @@ export function NoteComposer({ draft, onDraftChange, edit, busy, saving, onSavin
   const attachmentBytes = attachments.reduce((total, file) => total + file.size, 0);
   return <><form className={`notes-composer${dragOver ? " notes-drop-over" : ""}`} onSubmit={submit} aria-label={edit ? "编辑笔记" : "新建笔记"} onDragEnter={handleDragEnter} onDragOver={handleDragOver} onDragLeave={handleDragLeave} onDrop={handleDrop}>
     <div className="notes-entry">
-      {preview ? <div className="notes-preview" aria-label="Markdown 预览" tabIndex={0}>{noteBodyPresent(body) ? <NoteMarkdown body={body} /> : <span className="notes-muted">这里会显示 Markdown 预览。</span>}</div>
+      {edit && (
+        <div className="notes-title-wrap">
+          <input className="notes-title" aria-label="笔记标题" placeholder="标题..." value={title} disabled={busy} onChange={(event) => { onDraftChange((current) => ({ ...current, title: event.target.value })); }} onKeyDown={handleTitleKeyDown} />
+        </div>
+      )}
+      {preview ? <>
+        <Tooltip content="Markdown 语法示例" side="bottom"><button type="button" className="notes-preview-help" aria-label="查看 Markdown 语法示例" aria-haspopup="dialog" onClick={() => setGuideOpen(true)}><CircleHelp size={17} aria-hidden="true" /></button></Tooltip>
+        <div className="notes-preview" aria-label="Markdown 预览" tabIndex={0}>{noteBodyPresent(body) ? <NoteMarkdown body={body} /> : <span className="notes-muted">这里会显示 Markdown 预览。</span>}</div>
+      </>
         : <textarea ref={textarea} aria-label="笔记正文" placeholder="有什么想记下来的？按 Enter 保存，Shift+Enter 换行" enterKeyHint="send" value={body} rows={3} disabled={busy} onPaste={handlePaste} onCompositionStart={() => { window.clearTimeout(composingClear.current); composing.current = true; }} onCompositionEnd={() => { window.clearTimeout(composingClear.current); composingClear.current = window.setTimeout(() => { composing.current = false; }, 0); }} onKeyDown={handleKeyDown} onChange={(event) => { const body = event.target.value; onDraftChange((current) => ({ ...current, body })); }} />}
     </div>
     <div className="notes-tools">
@@ -196,6 +210,7 @@ export function NoteComposer({ draft, onDraftChange, edit, busy, saving, onSavin
       trigger={passwordTrigger} onClose={() => setPasswordTrigger(null)}
       onSubmit={(changes) => onDraftChange((current) => ({ ...current, accessHint: changes.accessHint ?? current.accessHint, accessPassword: changes.accessPassword ?? current.accessPassword }))}
       onRemove={passwordMode ? () => onDraftChange((current) => ({ ...current, accessPassword: null, accessHint: undefined })) : undefined} />}
+    <NoteMarkdownGuide open={guideOpen} onClose={() => setGuideOpen(false)} />
   </>;
 }
 

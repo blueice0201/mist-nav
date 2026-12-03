@@ -15,6 +15,7 @@ import { getMailSettings, mailConfigured, sendNotification } from "./mail-settin
 import { mailConfiguredAsync, registrationEmailVerificationEnabledAsync, sendNotificationAsync } from "./mail-settings-async";
 import { wrapPasswordKey } from "./password-reset-key";
 import { unwrapPasswordKeyAsync, wrapPasswordKeyAsync } from "./password-reset-key-async";
+import { parseDeviceToken, deviceSecret } from "./device-trust";
 import { getSessionStore } from "./session/store";
 import { unwrapSessionKey, wrapSessionKey } from "./session/crypto";
 import { getEmailVerificationStore } from "./email-verification/store";
@@ -480,7 +481,7 @@ export async function register(input: RegisterInput, setup = false) {
   if (verification) deleteEmailVerification(registrationEmailVerificationId(input.email!.toLowerCase()));
   return await createSession(userId, key);
 }
-export async function login(username: string, password: string, code?: string) {
+export async function login(username: string, password: string, code?: string, deviceToken?: string) {
   const user = db().select().from(users).where(eq(users.username, username)).get();
   if (user && Date.now() < user.lockedUntil) throw new AppError("账号或密码不正确，或暂时被锁定，请稍后重试", 401);
   const { key, verifier } = await derive(password, user?.salt ?? "0".repeat(64));
@@ -494,8 +495,10 @@ export async function login(username: string, password: string, code?: string) {
       const current = getUser(user.id)!; assertNotLocked(current);
       if (current.status !== 1) throw new AppError("账号已禁用，请联系管理员", 403);
       if (current.salt !== user.salt || current.verifier !== user.verifier) throw new AppError("账号信息已变更，请重新登录", 401);
-      if (current.totpSecret && !code) throw new AppError("请输入验证器中的 6 位验证码，或使用恢复码", 400, "TWO_FACTOR_REQUIRED");
-      if (current.totpSecret && !consumeFactor(current, key, code!)) return false;
+      if (current.totpSecret && !code) {
+        const trusted = deviceToken ? parseDeviceToken(deviceToken, deviceSecret(current)) : null;
+        if (!trusted || trusted !== current.id) throw new AppError("请输入验证器中的 6 位验证码，或使用恢复码", 400, "TWO_FACTOR_REQUIRED");
+      } else if (current.totpSecret && !consumeFactor(current, key, code!)) return false;
       clearFailures(user.id); return true;
     });
     if (!valid) { recordFailure(user.id); throw new AppError("验证码无效或已使用，请使用下一组验证码或恢复码", 401); }

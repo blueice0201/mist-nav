@@ -34,7 +34,7 @@ export function noteAttachmentMedia(name: string, mime = "", header?: Uint8Array
 export type NoteAttachment = { id: number; name: string; type: string; size: number };
 export type NotePasswordMode = "login" | "custom";
 export type NoteAccessChanges = { accessPassword?: string | null; accessHint?: string };
-export type Note = { passwordMode: NotePasswordMode | null; accessHint: string | null; locked: boolean; id: number; body: string; createdAt: number; updatedAt: number; pinned: boolean; archivedAt: number | null; attachments: NoteAttachment[] };
+export type Note = { passwordMode: NotePasswordMode | null; accessHint: string | null; locked: boolean; id: number; title: string; weigh: number; body: string; createdAt: number; updatedAt: number; pinned: boolean; archivedAt: number | null; attachments: NoteAttachment[] };
 export type NoteSaveResult = { id: number; updatedAt: number; locked: boolean; accessHint: string | null };
 export type NotesPage = { items: (Note & { truncated: boolean })[]; nextCursor: string | null };
 export type NoteDraftAttachment = { kind: "file"; file: Blob; name: string; size: number } | { kind: "note" | "memo"; id: number; name: string; size: number; type?: string };
@@ -47,6 +47,25 @@ export function noteTitle(body: string) {
   const line = body.split("\n").map((item) => item.trim()).find((item) => item.length > 0);
   const title = line ? line.replace(/^#+\s*/, "").trim() : "";
   return title || "无标题笔记";
+}
+
+// A note that consists of a single image or single video and has no body text gets
+// "图片" / "视频" as its title instead of the default "无标题笔记".
+export function noteSingleMediaTitle(body: string, files: { name: string; type: string }[]): string | null {
+  if (noteBodyPresent(body) || files.length !== 1) return null;
+  const { kind } = noteAttachmentMedia(files[0].name, files[0].type);
+  return kind === "image" ? "图片" : kind === "video" ? "视频" : null;
+}
+
+export function generateNoteTitle(body: string) {
+  const text = body.trim();
+  if (!text) return "";
+  if (text.length <= 10) return text;
+  const tenth = text[9];
+  if (/[\p{P}\p{S}]/u.test(tenth)) {
+    return text.slice(0, 9) + "...";
+  }
+  return text.slice(0, 10) + "...";
 }
 export function shareExpiryLabel(expiresAt: number | null) {
   if (expiresAt === null) return "永不过期";

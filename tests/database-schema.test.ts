@@ -65,6 +65,8 @@ test("startup upgrades phase 1 with the site monitor migration and leaves other 
   sqlite.exec(`INSERT INTO sites (name, description, links, pinned, created_at, updated_at, user_id)
     VALUES ('Existing', 'Notes', '["https://example.com"]', 0, 0, 0, ${userId});
     ALTER TABLE sites DROP COLUMN monitor;
+    ALTER TABLE notes DROP COLUMN title;
+    ALTER TABLE notes DROP COLUMN weigh;
     DROP TABLE schema_migrations;`);
   cache.mistDbVersion = 0;
   const upgraded = db().$client;
@@ -72,12 +74,13 @@ test("startup upgrades phase 1 with the site monitor migration and leaves other 
   assert.deepEqual(upgraded.prepare("SELECT version, name FROM schema_migrations ORDER BY version").all(), [
     { version: 1, name: "schema.sql" },
     { version: 2, name: "0002_site_monitor.sql" },
+    { version: 3, name: "0003_notes_title_weigh.sql" },
   ]);
   upgraded.exec("DROP TABLE schema_migrations");
   cache.mistDbVersion = 0;
   const stamped = db().$client;
   assert.equal(stamped.prepare("SELECT monitor FROM sites").pluck().get(), 0);
-  assert.deepEqual(stamped.prepare("SELECT version FROM schema_migrations ORDER BY version").pluck().all(), [1, 2]);
+  assert.deepEqual(stamped.prepare("SELECT version FROM schema_migrations ORDER BY version").pluck().all(), [1, 2, 3]);
   stamped.exec("ALTER TABLE sites DROP COLUMN tags");
   const before = stamped.serialize();
   cache.mistDbVersion = 0;

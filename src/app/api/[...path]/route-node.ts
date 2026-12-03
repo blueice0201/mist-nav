@@ -7,6 +7,7 @@ import { attachmentStorageKey } from "@/server/storage/attachment-key";
 import { and, eq } from "drizzle-orm";
 import { z, ZodError } from "zod";
 import { AppError, COOKIE, initializedAsync, getUser, getUserAsync, userProfile, updateProfileAsync, updateAccountInfoAsync, accountEmailVerificationStatusAsync, sendAccountEmailCodeAsync, updatePreferences, lockSessionAsync, sessionForAsync, login, register, registrationEmailVerificationEnabled, sendRegistrationEmailCodeAsync, startTwoFactor, enableTwoFactorAsync, manageTwoFactor, cancelTwoFactorSetupAsync, changePassword, assertActiveSession, persistSessionStateAsync } from "@/server/auth";
+import { DEVICE_COOKIE, DEVICE_TTL, deviceSecret, makeDeviceToken } from "@/server/device-trust";
 import { db } from "@/server/db";
 import { credentials, sites, certificates } from "@/server/schema";
 import { bitwardenExportNeedsKey, deleteCategory, exportVault, getPublicVaultAsync, getVaultAsync, getSiteClicks, importBitwardenSites, readBitwardenExportSites, recordSiteClick, reorderCategories, requireCredential, requireSite, revealCredential, revealSiteLogin, revealSiteTotp, saveCategory, saveCredential, saveSite, setSiteArchived, setSitePinned } from "@/server/repository";
@@ -24,8 +25,8 @@ import { deleteAdminSite, getAdminNote, getAdminNoteAttachment, getAdminSite, li
 import { adminNoteAccessInput, adminSections, adminSiteInput, adminStorageQuotaInput, adminUserInput, adminUserStatusInput } from "@/lib/admin";
 import { deleteMemoAsync, getMemo, getMemoAttachment, saveMemo } from "@/server/memo";
 import { MEMO_TOTAL_LIMIT } from "@/lib/memo";
-import { NOTE_PASSWORD_MAX_LENGTH, noteAttachmentMedia } from "@/lib/notes";
-import { deleteNoteAsync, getNote, getNoteAttachment, listNotes, noteBodyBudget, noteCalendar, organizeNote, requireNotesAccess, saveNote } from "@/server/notes";
+import { NOTE_PASSWORD_MAX_LENGTH, NOTES_PAGE_SIZE, noteAttachmentMedia } from "@/lib/notes";
+import { deleteNoteAsync, getNote, getNoteAttachment, listNotes, noteBodyBudget, noteCalendar, organizeNote, reorderNotes, requireNotesAccess, saveNote } from "@/server/notes";
 import { accessHintInput, noteAccessInput, relockNote, unlockNote, updateNoteAccess } from "@/server/note-access";
 import { adminClearNoteLinkPassword, adminDeleteNoteLink, adminListNoteLinks, createNoteLink, deleteNoteLink, listNoteLinks, readShareAttachment, resolveShareView, shareCookieName, verifyShareLink } from "@/server/note-links";
 
@@ -207,11 +208,23 @@ export async function handleNode(req: NextRequest, context: { params: Promise<{ 
     if (["auth/setup", "auth/register", "auth/login"].includes(route) && method === "POST") {
       const input = await body(req);
       const parsed = route === "auth/login" ? loginInput.parse(input) : null;
-      const newToken = parsed ? await login(parsed.username, parsed.password, parsed.code) : await register(registerInput.parse(input), route === "auth/setup");
+      const newToken = parsed ? await login(parsed.username, parsed.password, parsed.code, req.cookies.get(DEVICE_COOKIE)?.value ?? undefined) : await register(registerInput.parse(input), route === "auth/setup");
       await lockSessionAsync(token);
       const response = json({ ok: true });
+      if (parsed) {
+        const session = await sessionForAsync(newToken);
+        const current = session ? await getUserAsync(session.userId) : null;
+        const deviceOptions = { httpOnly: true, sameSite: "strict" as const, secure: process.env.COOKIE_SECURE === "true" || req.nextUrl.protocol === "https:", maxAge: Math.round(DEVICE_TTL / 1000), path: "/" };
+        if (current?.totpSecret) response.cookies.set(DEVICE_COOKIE, await makeDeviceToken(current.id, deviceSecret(current)), deviceOptions);
+        else response.cookies.delete(DEVICE_COOKIE);
+      } else {
+        response.cookies.delete(DEVICE_COOKIE);
+      }
       response.cookies.set(COOKIE, newToken, { httpOnly: true, sameSite: "strict", secure: process.env.COOKIE_SECURE === "true" || req.nextUrl.protocol === "https:", maxAge: 12 * 60 * 60, path: "/" });
       return response;
+    }
+    if (route === "auth/logout" && method === "POST") {
+      await lockSessionAsync(token); const response = json({ ok: true }); response.cookies.delete(COOKIE); response.cookies.delete(DEVICE_COOKIE); return response;
     }
     if (route === "auth/lock" && method === "POST") {
       await lockSessionAsync(token); const response = json({ ok: true }); response.cookies.delete(COOKIE); return response;
@@ -233,7 +246,7 @@ export async function handleNode(req: NextRequest, context: { params: Promise<{ 
       const instant = z.coerce.number<string>().int().nonnegative().max(8640000000000000);
       const archivedFilter = z.literal("1").optional().transform((value) => value === "1");
       if (route === "notes" && method === "GET") {
-        const query = z.object({ q: search, from: instant.optional(), to: instant.optional(), archived: archivedFilter, cursor: z.string().max(35).optional() })
+        const query = z.object({ q: search, from: instant.optional(), to: instant.optional(), archived: archivedFilter, cursor: z.string().max(1300).optional(), sort: z.enum(["updated", "created", "title", "weigh"]).default("updated") })
           .parse(Object.fromEntries(req.nextUrl.searchParams));
         return json(listNotes(userId, query, session));
       }
@@ -244,6 +257,11 @@ export async function handleNode(req: NextRequest, context: { params: Promise<{ 
         return json({ active: noteCalendar(userId, edges, q, archived, session) });
       }
       const authorizeNotes = () => { assertActiveSession(session); requireNotesAccess(userId); };
+      if (route === "notes/order" && method === "PUT") {
+        const { ids } = z.strictObject({ ids: z.array(z.number().int().positive()).min(1).max(NOTES_PAGE_SIZE).refine((ids) => new Set(ids).size === ids.length, "笔记排序无效") }).parse(await body(req));
+        authorizeNotes();
+        return json(reorderNotes(userId, ids, session));
+      }
       if (path.length === 3 && path[2] === "unlock" && method === "POST") {
         const { password } = z.strictObject({ password: z.string().min(1, "请输入访问密码").max(NOTE_PASSWORD_MAX_LENGTH) }).parse(await body(req));
         authorizeNotes();
@@ -269,7 +287,11 @@ export async function handleNode(req: NextRequest, context: { params: Promise<{ 
         return json(result);
       }
       if (path.length === 2 && method === "PATCH") {
-        const change = z.union([z.strictObject({ pinned: z.boolean() }), z.strictObject({ archived: z.boolean() })]).parse(await body(req));
+        const change = z.union([
+          z.strictObject({ pinned: z.boolean() }),
+          z.strictObject({ archived: z.boolean() }),
+          z.strictObject({ weigh: z.number().int() }),
+        ]).parse(await body(req));
         authorizeNotes();
         return json(organizeNote(userId, recordId(path[1]), change, session));
       }
@@ -425,13 +447,16 @@ export async function handleNode(req: NextRequest, context: { params: Promise<{ 
     if (route === "two-factor/setup" && method === "POST") {
       const { password } = reauthInput.parse(await body(req)); const result = await startTwoFactor(session, password);
       const { toDataURL } = await import("qrcode");
-      return json({ ...result, qrCode: await toDataURL(result.uri, { width: 220, margin: 2, errorCorrectionLevel: "M" }) });
+      return json({ ...result, qrCode: await toDataURL(result.uri, { width: 220, margin: 2, errorCorrectionLevel: "M", color: { dark: "#000000", light: "#00000000" } }) });
     }
     if (route === "two-factor/setup" && method === "DELETE") { await cancelTwoFactorSetupAsync(session); return json({ ok: true }); }
     if (route === "two-factor/confirm" && method === "POST") return json(await enableTwoFactorAsync(session, confirmTwoFactorInput.parse(await body(req)).code));
     if (["two-factor/disable", "two-factor/recovery"].includes(route) && method === "POST") {
       const { password, code } = manageTwoFactorInput.parse(await body(req));
-      return json(await manageTwoFactor(session, password, code, route === "two-factor/disable"));
+      const result = await manageTwoFactor(session, password, code, route === "two-factor/disable");
+      const response = json(result);
+      if (route === "two-factor/disable") response.cookies.delete(DEVICE_COOKIE);
+      return response;
     }
     if (route === "site-settings" && method === "PUT") {
       if (getUser(userId)?.role !== "admin") throw new AppError("仅管理员可以修改网站设置", 403);

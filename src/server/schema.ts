@@ -74,7 +74,8 @@ export const noteLinks = sqliteTable("note_links", {
 export const notes = sqliteTable("notes", {
   id: integer("id").primaryKey({ autoIncrement: true }),
   userId: integer("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
-  body: text("body").notNull(), createdAt: integer("created_at").notNull(), updatedAt: integer("updated_at").notNull(),
+  body: text("body").notNull(), title: text("title").notNull().default(""), weigh: integer("weigh").notNull().default(0),
+  createdAt: integer("created_at").notNull(), updatedAt: integer("updated_at").notNull(),
   pinned: integer("pinned", { mode: "boolean" }).notNull().default(false), archivedAt: integer("archived_at"),
   accessPassword: text("access_password"),
 }, (table) => [unique().on(table.id, table.userId)]);

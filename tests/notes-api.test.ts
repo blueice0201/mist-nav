@@ -142,6 +142,13 @@ test("notes API checks owner isolation, admin password management, timeline, sha
     assert.equal((await request(downloadPath, admin)).status, 404);
 
     const organize = (id: number, change: unknown, cookie = admin) => request(`notes/${id}`, cookie, json("PATCH", change));
+    assert.deepEqual(await read(await organize(first.id, { weigh: 40 }), 200), { weigh: 40 });
+    assert.deepEqual((await read<NotesPage>(await request("notes?sort=weigh", admin), 200)).items.map(({ id }) => id), [first.id, second.id]);
+    assert.deepEqual(await read(await organize(second.id, { pinned: true }), 200), { pinned: true, archivedAt: null });
+    assert.deepEqual((await read<NotesPage>(await request("notes?sort=weigh", admin), 200)).items.map(({ id }) => id), [second.id, first.id]);
+    assert.deepEqual(await read(await organize(second.id, { pinned: false }), 200), { pinned: false, archivedAt: null });
+    assert.deepEqual(await read(await organize(first.id, { weigh: 0 }), 200), { weigh: 0 });
+    assert.deepEqual((await read<NotesPage>(await request("notes", admin), 200)).items.map(({ id }) => id), [first.id, second.id]);
     assert.equal((await organize(second.id, { pinned: true }, other)).status, 404);
     assert.equal((await organize(second.id, { archived: true, pinned: true })).status, 400);
     assert.deepEqual(await read(await organize(second.id, { pinned: true }), 200), { pinned: true, archivedAt: null });

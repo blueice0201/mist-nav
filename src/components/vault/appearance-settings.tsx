@@ -1,15 +1,15 @@
 "use client";
 
 import { useSyncExternalStore, type CSSProperties } from "react";
-import { Check, Layers, Moon, Sparkles, Sun } from "lucide-react";
+import { Check, Layers, Moon, MoveHorizontal, Sparkles, Sun } from "lucide-react";
 import { appearanceKeys, isPalette, palettes, type Palette } from "@/lib/appearance";
 
-type Appearance = { dark: boolean; palette: Palette; animated: boolean; workspaceGlass: boolean };
+type Appearance = { dark: boolean; palette: Palette; animated: boolean; workspaceGlass: boolean; wide: boolean };
 const appearanceEvent = "mist:appearance";
 
 function snapshot() {
-  const { theme, palette, motion, workspaceGlass } = document.documentElement.dataset;
-  return `${theme === "dark" ? "dark" : "light"}:${isPalette(palette) ? palette : "blue"}:${motion === "off" ? "off" : "on"}:${workspaceGlass === "on" ? "on" : "off"}`;
+  const { theme, palette, motion, workspaceGlass, wide } = document.documentElement.dataset;
+  return `${theme === "dark" ? "dark" : "light"}:${isPalette(palette) ? palette : "blue"}:${motion === "off" ? "off" : "on"}:${workspaceGlass === "on" ? "on" : "off"}:${wide === "on" ? "on" : "off"}`;
 }
 
 function subscribe(onChange: () => void) {
@@ -22,6 +22,7 @@ function subscribe(onChange: () => void) {
       root.dataset.palette = isPalette(palette) ? palette : "blue";
       root.dataset.motion = localStorage.getItem(appearanceKeys.motion) === "off" ? "off" : "on";
       root.dataset.workspaceGlass = localStorage.getItem(appearanceKeys.workspaceGlass) === "on" ? "on" : "off";
+      root.dataset.wide = localStorage.getItem(appearanceKeys.wide) === "on" ? "on" : "off";
     } catch { /* Keep this tab's appearance if browser storage is unavailable. */ }
     onChange();
   }
@@ -40,6 +41,7 @@ function updateAppearance(values: Partial<Appearance>) {
     ...(values.palette !== undefined && { palette: values.palette }),
     ...(values.animated !== undefined && { motion: values.animated ? "on" : "off" }),
     ...(values.workspaceGlass !== undefined && { workspaceGlass: values.workspaceGlass ? "on" : "off" }),
+    ...(values.wide !== undefined && { wide: values.wide ? "on" : "off" }),
   };
   for (const [key, value] of Object.entries(updates)) {
     root.dataset[key] = value;
@@ -50,12 +52,12 @@ function updateAppearance(values: Partial<Appearance>) {
 }
 
 export function useAppearance() {
-  const value = useSyncExternalStore(subscribe, snapshot, () => "light:blue:on:off");
-  const [theme, palette, motion, glass] = value.split(":");
-  return { dark: theme === "dark", palette: palette as Palette, animated: motion === "on", workspaceGlass: glass === "on", updateAppearance };
+  const value = useSyncExternalStore(subscribe, snapshot, () => "light:blue:on:off:off");
+  const [theme, palette, motion, glass, wide] = value.split(":");
+  return { dark: theme === "dark", palette: palette as Palette, animated: motion === "on", workspaceGlass: glass === "on", wide: wide === "on", updateAppearance };
 }
 
-export function AppearanceSettings({ dark, palette, animated, workspaceGlass, updateAppearance: update }: ReturnType<typeof useAppearance>) {
+export function AppearanceSettings({ dark, palette, animated, workspaceGlass, wide, updateAppearance: update }: ReturnType<typeof useAppearance>) {
   return <div className="appearance-settings">
     <fieldset className="theme-picker">
       <legend>主题颜色</legend>
@@ -71,6 +73,7 @@ export function AppearanceSettings({ dark, palette, animated, workspaceGlass, up
       <button type="button" role="switch" aria-label="深色外观" aria-checked={dark} onClick={() => update({ dark: !dark })}><span>{dark ? <Moon size={18} /> : <Sun size={18} />}深色外观</span><span>{dark ? "已开启" : "已关闭"}<span className="appearance-switch" aria-hidden="true"><span>{dark ? <Moon size={12} /> : <Sun size={12} />}</span></span></span></button>
       <button type="button" role="switch" aria-label="主体毛玻璃" aria-describedby="workspace-glass-hint" aria-checked={workspaceGlass} onClick={() => update({ workspaceGlass: !workspaceGlass })}><span><Layers size={18} />主体毛玻璃</span><span>{workspaceGlass ? "已开启" : "已关闭"}<span className="appearance-switch" aria-hidden="true"><span /></span></span></button>
       <button type="button" role="switch" aria-label="背景动效" aria-describedby="motion-hint" aria-checked={animated} onClick={() => update({ animated: !animated })}><span><Sparkles size={18} />背景动效</span><span>{animated ? "已开启" : "已暂停"}<span className="appearance-switch" aria-hidden="true"><span /></span></span></button>
+      <button type="button" role="switch" aria-label="超宽显示" aria-checked={wide} onClick={() => update({ wide: !wide })}><span><MoveHorizontal size={18} />超宽显示</span><span>{wide ? "已开启" : "已关闭"}<span className="appearance-switch" aria-hidden="true"><span /></span></span></button>
     </div>
     <p className="sr-only" id="workspace-glass-hint">同时切换首页主体的毛玻璃、边框和阴影。</p>
     <p className="appearance-hint" id="motion-hint">光晕随主题缓慢流动；开启系统“减少动态效果”时自动静止。</p>
