@@ -1,3 +1,4 @@
+import { sessionCookie } from "./session-cookie";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
@@ -42,7 +43,7 @@ test("production memo API authenticates uploads and media ranges, rejects cross-
     await start();
     assert.equal((await request("memo")).status, 401);
     const setup = await request("auth/setup", jsonBody(account)); assert.equal(setup.status, 200);
-    cookie = setup.headers.get("set-cookie")!.split(";")[0];
+    cookie = sessionCookie(setup);
     assert.equal((await request("memo", { method: "PUT", body: upload("", 0, []) }, false)).status, 401);
     assert.equal((await request("memo", { method: "PUT", headers: { Origin: "https://evil.example" }, body: upload("", 0, []) })).status, 403);
     assert.equal((await request("memo", { method: "PUT", headers: { "Content-Type": "application/json" }, body: "{}" })).status, 415);
@@ -77,7 +78,7 @@ test("production memo API authenticates uploads and media ranges, rejects cross-
     await stop(); await start();
     // Database-backed sessions remain valid after the process restarts.
     assert.equal((await request("memo")).status, 200);
-    const login = await request("auth/login", jsonBody(account)); cookie = login.headers.get("set-cookie")!.split(";")[0];
+    const login = await request("auth/login", jsonBody(account)); cookie = sessionCookie(login);
     const restored = await (await request("memo")).json() as CloudMemo;
     assert.equal(restored.text, "云端备忘录"); assert.equal(restored.attachments[0].id, id);
     const emptyUpload = randomUUID();

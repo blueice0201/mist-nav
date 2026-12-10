@@ -1,5 +1,5 @@
 "use client";
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ArrowRight, Check, ChevronDown, ChevronUp, Copy, Info, KeyRound, Loader2, RefreshCw, Trash2, X } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -95,14 +95,18 @@ function ascendingIds(ids: number[]) {
 
 export function SyncPanel() {
   const [keyStatus, setKeyStatus] = useState<KeyStatus | null>(null);
-  const [secret, setSecret] = useState("");
-  const [catalog, setCatalog] = useState<SyncCatalog | null>(null);
+  const [secret, setSecret] = useState(() => {
+    try { return window.sessionStorage.getItem(syncSecretStorageKey) ?? ""; }
+    catch { return ""; }
+  });
+  const [loaded, setLoaded] = useState<{ query: string; catalog: SyncCatalog } | null>(null);
+  const [catalogVersion, setCatalogVersion] = useState(0);
   const [targetUrl, setTargetUrl] = useState("");
   const [peer, setPeer] = useState("");
   const [token, setToken] = useState("");
   const [picked, setPicked] = useState<Picked>(emptyPicked);
   const [openLists, setOpenLists] = useState<Record<ModuleName, boolean>>({ categories: true, sites: true, certificates: true, notes: true });
-  const [ownerId, setOwnerId] = useState<number | "">("");
+  const [selectedOwner, setSelectedOwner] = useState<number | "">("");
   const [targetUsers, setTargetUsers] = useState<SyncTargetUser[]>([]);
   const [targetUserId, setTargetUserId] = useState<number | "">("");
   const [progress, setProgress] = useState<Progress[]>([]);
@@ -113,40 +117,36 @@ export function SyncPanel() {
   const [confirm, setConfirm] = useState<"rotate" | "revoke" | null>(null);
   const progressListRef = useRef<HTMLUListElement>(null);
 
-  const load = useCallback(async (origin = peer) => {
-    const params = new URLSearchParams({ section: ownerId === "" ? "all" : String(ownerId) });
-    if (origin) params.set("target", origin);
-    if (targetUserId !== "") params.set("targetUserId", String(targetUserId));
-    const [status, items] = await Promise.all([
-      api<KeyStatus>("admin/sync/key"),
-      api<SyncCatalog>(`admin/sync/catalog?${params.toString()}`),
-    ]);
-    setKeyStatus(status);
-    setCatalog(items);
-  }, [peer, ownerId, targetUserId]);
+  const params = new URLSearchParams({ section: selectedOwner === "" ? "first" : String(selectedOwner) });
+  if (peer) params.set("target", peer);
+  if (targetUserId !== "") params.set("targetUserId", String(targetUserId));
+  const query = params.toString();
+  const catalog = loaded?.query === query ? loaded.catalog : null;
+  const ownerId = selectedOwner || catalog?.users[0]?.id || "";
 
   useEffect(() => {
-    const timer = setTimeout(() => { void load().catch((err: unknown) => toast.error(err instanceof Error ? err.message : "同步信息加载失败")); }, 0);
-    return () => clearTimeout(timer);
-  }, [load]);
-
-  useEffect(() => {
-    if (ownerId === "" && catalog?.users.length) setOwnerId(catalog.users[0].id);
-  }, [ownerId, catalog]);
-
-  useEffect(() => {
-    try {
-      const storedSecret = window.sessionStorage.getItem(syncSecretStorageKey);
-      if (storedSecret) setSecret(storedSecret);
-    } catch { /* sessionStorage may be unavailable in restricted browsing modes. */ }
+    const controller = new AbortController();
+    api<KeyStatus>("admin/sync/key", { signal: controller.signal }).then(status => {
+      if (!controller.signal.aborted) setKeyStatus(status);
+    }).catch(err => { if (!controller.signal.aborted) toast.error(err.message); });
+    return () => controller.abort();
   }, []);
 
   useEffect(() => {
+    const controller = new AbortController();
+    api<SyncCatalog>(`admin/sync/catalog?${query}`, { signal: controller.signal }).then(items => {
+      if (!controller.signal.aborted) setLoaded({ query, catalog: items });
+    }).catch(err => { if (!controller.signal.aborted) toast.error(err.message); });
+    return () => controller.abort();
+  }, [query, catalogVersion]);
+
+  function saveSecret(value: string) {
+    setSecret(value);
     try {
-      if (secret) window.sessionStorage.setItem(syncSecretStorageKey, secret);
+      if (value) window.sessionStorage.setItem(syncSecretStorageKey, value);
       else window.sessionStorage.removeItem(syncSecretStorageKey);
-    } catch { /* sessionStorage may be unavailable in restricted browsing modes. */ }
-  }, [secret]);
+    } catch { /* The key is still available in this panel. */ }
+  }
 
   useEffect(() => {
     const list = progressListRef.current;
@@ -158,9 +158,9 @@ export function SyncPanel() {
     setBusy(true);
     try {
       const result = await api<{ secret: string }>("admin/sync/key", { method: "POST", body: JSON.stringify({ action }) });
-      setSecret(result.secret);
+      saveSecret(result.secret);
       toast.success(action === "rotate" ? "同步密钥已轮换，请立即复制。旧密钥已失效。" : "同步密钥已生成，请立即复制。离开后无法再次查看。");
-      await load();
+      setKeyStatus(await api<KeyStatus>("admin/sync/key"));
     } catch (err) { toast.error(err instanceof Error ? err.message : "密钥操作失败"); }
     finally { setBusy(false); }
   }
@@ -169,7 +169,7 @@ export function SyncPanel() {
     setBusy(true);
     try {
       const result = await api<KeyStatus>("admin/sync/key", { method: "DELETE" });
-      setSecret("");
+      saveSecret("");
       setKeyStatus(result);
       toast.success("同步密钥已停用。");
     } catch (err) { toast.error(err instanceof Error ? err.message : "停用失败"); }
@@ -191,7 +191,7 @@ export function SyncPanel() {
         if (current !== "" && result.users.some((user) => user.id === current)) return current;
         return result.users[0]?.id ?? "";
       });
-      await load(result.peer);
+      setCatalogVersion(version => version + 1);
       toast.success(result.spaceName ? `已连接到「${result.spaceName}」。` : "对方站点已接受同步密钥。");
     } catch (err) { toast.error(err instanceof Error ? err.message : "连接失败"); }
     finally { setBusy(false); }
@@ -262,7 +262,7 @@ export function SyncPanel() {
     } finally {
       setBusy(false);
     }
-    await load().catch(() => undefined);
+    setCatalogVersion(version => version + 1);
   }
 
   const percent = meter ? syncPercent(meter) : 0;
@@ -316,7 +316,7 @@ export function SyncPanel() {
       {catalog && <>
         <div className="field"><div className="sync-label-row"><label>选择同步用户和同步数据</label><Hint label="同步规则" content={syncHint} />
           <div className="sync-inline sync-owner-row">
-            <SearchSelect label="本端用户" value={ownerId === "" ? "" : String(ownerId)} onValueChange={(value) => setOwnerId(value === "" ? "" : Number(value))} options={catalog.users.map((user) => ({ value: String(user.id), label: user.username, description: `用户 ID：${user.id}` }))} placeholder="选择本端用户" searchPlaceholder="搜索用户…" disabled={busy} />
+            <SearchSelect label="本端用户" value={ownerId === "" ? "" : String(ownerId)} onValueChange={(value) => { setPicked(emptyPicked()); setSelectedOwner(value === "" ? "" : Number(value)); }} options={catalog.users.map((user) => ({ value: String(user.id), label: user.username, description: `用户 ID：${user.id}` }))} placeholder="选择本端用户" searchPlaceholder="搜索用户…" disabled={busy} />
             <span className="sync-owner-arrow" aria-hidden="true" title="本端 → 远端"><ArrowRight size={15} strokeWidth={2.4} /></span>
             <SearchSelect label="接收端用户" value={targetUserId === "" ? "" : String(targetUserId)} onValueChange={(value) => setTargetUserId(value === "" ? "" : Number(value))} options={targetUsers.map((user) => ({ value: String(user.id), label: user.spaceName || user.username, description: `用户 ID：${user.id}（${user.username}）` }))} placeholder="选择接收方用户" searchPlaceholder="搜索接收方用户…" disabled={busy} />
           </div>

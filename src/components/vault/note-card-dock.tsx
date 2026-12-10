@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { LockKeyhole, LockKeyholeOpen, Pin } from "lucide-react";
 import { Tooltip } from "@/components/ui/tooltip";
 import { noteBodyPresent, notePreviewTimeLabel, noteTitle, type Note } from "@/lib/notes";
@@ -28,20 +28,9 @@ export function NoteCardDock({ notes, onOpenNote, onTogglePin, onToggleLock, onR
   busy?: boolean;
   className?: string;
 }) {
-  const [order, setOrder] = useState<number[]>(() => notes.map((note) => note.id));
-  const dragId = useRef<number | null>(null);
-  const [dragging, setDragging] = useState(false);
+  const [dragId, setDragId] = useState<number | null>(null);
   const [overId, setOverId] = useState<number | null>(null);
-
-  useEffect(() => {
-    // Follow the list order from the active sort. Keeping the previous drag
-    // order and appending new ids would place a new note at the end.
-    setOrder(notes.map((note) => note.id));
-  }, [notes]);
-
-  const byId = new Map(notes.map((note) => [note.id, note] as const));
-  const ordered = order.map((id) => byId.get(id)).filter((note): note is NoteCardItem => !!note);
-  for (const note of notes) if (!order.includes(note.id)) ordered.push(note);
+  const byId = new Map(notes.map(note => [note.id, note]));
 
   // Pinned and unpinned notes are separate groups: only cards within the same group can swap.
   function sameGroup(fromId: number | null, targetId: number) {
@@ -52,40 +41,38 @@ export function NoteCardDock({ notes, onOpenNote, onTogglePin, onToggleLock, onR
   }
 
   function drop(targetId: number) {
-    const from = dragId.current;
-    dragId.current = null;
+    const from = dragId;
+    setDragId(null);
     setOverId(null);
-    setDragging(false);
-    if (from === null || from === targetId || !sameGroup(from, targetId)) return;
+    if (busy || from === null || from === targetId || !sameGroup(from, targetId)) return;
+    const order = notes.map(note => note.id);
     const fromIndex = order.indexOf(from);
     const toIndex = order.indexOf(targetId);
     if (fromIndex < 0 || toIndex < 0) return;
     const next = [...order];
     next.splice(fromIndex, 1);
     next.splice(toIndex, 0, from);
-    setOrder(next);
     onReorder(next);
   }
 
   return <div className={className ? `note-card-dock ${className}` : "note-card-dock"} role="list" aria-label="笔记卡片">
-    {ordered.map((note) => {
+    {notes.map((note) => {
       const time = new Date(note.updatedAt);
       const title = note.title || noteTitle(note.body);
       const summary = note.locked ? (note.accessHint ?? "笔记已锁定") : noteBodyPresent(note.body) ? excerpt(note.body) || "无文字" : "无文字";
       return <article key={note.id} role="listitem" className="note-card-item"
-        data-dragging={dragging && dragId.current === note.id ? "true" : undefined}
-        data-over={overId === note.id && dragId.current !== note.id ? "true" : undefined}
-        draggable
+        data-dragging={dragId === note.id ? "true" : undefined}
+        data-over={overId === note.id && dragId !== note.id ? "true" : undefined}
+        draggable={!busy}
         onDragStart={(event) => {
-          dragId.current = note.id;
-          setDragging(true);
+          setDragId(note.id);
           event.dataTransfer.effectAllowed = "move";
           try { event.dataTransfer.setData("text/plain", String(note.id)); } catch { /* ignore */ }
         }}
-        onDragEnter={() => { if (dragId.current !== null && dragId.current !== note.id && sameGroup(dragId.current, note.id)) setOverId(note.id); else setOverId(null); }}
-        onDragOver={(event) => { if (sameGroup(dragId.current, note.id)) event.preventDefault(); }}
+        onDragEnter={() => { if (dragId !== null && dragId !== note.id && sameGroup(dragId, note.id)) setOverId(note.id); else setOverId(null); }}
+        onDragOver={(event) => { if (sameGroup(dragId, note.id)) event.preventDefault(); }}
         onDrop={(event) => { event.preventDefault(); drop(note.id); }}
-        onDragEnd={() => { dragId.current = null; setOverId(null); setDragging(false); }}>
+        onDragEnd={() => { setDragId(null); setOverId(null); }}>
         <button type="button" className="note-card-main" onClick={() => onOpenNote(note.id)} aria-label={`打开笔记：${title}`}>
           <span className="note-card-item-head">
             <span className="note-card-item-title" title={title}>{title}</span>

@@ -23,8 +23,8 @@ function confirmCopy(pending: ShareConfirm) {
   };
 }
 
-export function AdminNoteShareDialog({ noteId, noteLabel, trigger, onClose, onCountChange }: {
-  noteId: number; noteLabel: string; trigger: HTMLButtonElement | null; onClose: () => void; onCountChange?: (count: number) => void;
+export function AdminNoteShareDialog({ noteId, noteLabel, onClose, onCountChange }: {
+  noteId: number; noteLabel: string; onClose: () => void; onCountChange?: (count: number) => void;
 }) {
   const [shares, setShares] = useState<NoteLinkSummary[] | null>(null);
   const [error, setError] = useState("");
@@ -152,9 +152,7 @@ export function AdminNoteShareDialog({ noteId, noteLabel, trigger, onClose, onCo
 
   return <>
   <Dialog open onOpenChange={(open) => { if (!open && !blocked) onClose(); }}>
-    <DialogContent className="notes-read-dialog admin-note-dialog admin-note-share-dialog" overlayClassName="admin-note-share-overlay" initialFocus="content" onCloseAutoFocus={(event) => {
-      if (trigger?.isConnected) { event.preventDefault(); trigger.focus(); }
-    }} onEscapeKeyDown={(event) => { if (blocked) event.preventDefault(); }} onPointerDownOutside={(event) => { if (blocked) event.preventDefault(); }} onInteractOutside={(event) => { if (blocked) event.preventDefault(); }}>
+    <DialogContent className="notes-read-dialog admin-note-dialog admin-note-share-dialog" overlayClassName="admin-note-share-overlay" initialFocus="content" onCloseAutoFocus={(event) => event.preventDefault()} onEscapeKeyDown={(event) => { if (blocked) event.preventDefault(); }} onPointerDownOutside={(event) => { if (blocked) event.preventDefault(); }} onInteractOutside={(event) => { if (blocked) event.preventDefault(); }}>
       <DialogHeader title={`分享链接${shares !== null ? `（${shares.length}）` : ""}`} description={noteLabel} closeDisabled={blocked} />
       <div className="admin-note-body admin-note-share-body" role="region" aria-label="分享链接列表">
         {error && shares === null ? <div className="admin-list-error" role="alert"><span>{error}</span></div>

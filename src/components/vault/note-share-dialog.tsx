@@ -304,6 +304,6 @@ export function NoteShareDialog({ noteId, open, onClose }: { noteId: number; ope
       </div>
     </DialogContent>
   </Dialog>}
-  {linksOpen && !created && <NoteShareLinksDialog noteId={noteId} trigger={linksTrigger.current} onCountChange={handleShareCount} onClose={() => setLinksOpen(false)} />}
+  {linksOpen && !created && <NoteShareLinksDialog noteId={noteId} onCountChange={handleShareCount} onClose={() => setLinksOpen(false)} />}
 </>;
 }

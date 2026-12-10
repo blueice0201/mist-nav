@@ -1,3 +1,4 @@
+import { sessionCookie } from "./session-cookie";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
@@ -23,7 +24,7 @@ test("pin API enforces the cap under concurrent requests and rejects other owner
     assert.equal((await request("sites/1/pin", "PUT", { pinned: true })).status, 401);
     const account = { username: "pinadmin", password: "test-pins-api-password-2026", spaceName: "Pins", spaceIcon: "mist", spaceDescription: "" };
     const setup = await request("auth/setup", "POST", account); assert.equal(setup.status, 200);
-    cookie = setup.headers.get("set-cookie")!.split(";")[0];
+    cookie = sessionCookie(setup);
     const input = { name: "Example", description: "", categoryId: null, credentialId: null, links: ["https://example.com"], pinned: false };
     const ids: number[] = [];
     for (let i = 0; i < 8; i++) {
@@ -45,7 +46,7 @@ test("pin API enforces the cap under concurrent requests and rejects other owner
     const settings = await (await request("site-settings")).json();
     assert.equal((await request("site-settings", "PUT", { ...settings, registrationOpen: true })).status, 200);
     const signup = await request("auth/register", "POST", { ...account, username: "pinother" }); assert.equal(signup.status, 200);
-    cookie = signup.headers.get("set-cookie")!.split(";")[0];
+    cookie = sessionCookie(signup);
     assert.equal((await request(`sites/${ids[0]}/pin`, "PUT", { pinned: false })).status, 404);
     assert.equal((await request("sites", "POST", { ...input, pinned: true })).status, 201);
     assert.equal((await (await request("vault")).json()).sites.filter((site: { pinned: boolean }) => site.pinned).length, 1);

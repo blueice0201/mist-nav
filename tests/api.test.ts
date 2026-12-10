@@ -1,3 +1,4 @@
+import { sessionCookie, sessionCookieHeader } from "./session-cookie";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
@@ -46,7 +47,7 @@ test("production API enforces registration, roles and owner isolation; personal 
     assert.equal((await request("certificates", "POST", { name: "Test", url: "https://example.com", notifyEmail: "alerts@example.com" }, false)).status, 401);
     assert.equal((await request("auth/setup", "POST", { username: "admin", password: "test-vault-password-123", spaceName: "Admin space", spaceIcon: "mist", spaceDescription: "Private collection" }, false, "https://evil.example")).status, 403);
     const setup = await request("auth/setup", "POST", { username: "admin", password: "test-vault-password-123", spaceName: "Admin space", spaceIcon: "mist" }); assert.equal(setup.status, 200);
-    const setCookie = setup.headers.get("set-cookie")!; assert.match(setCookie, /HttpOnly/i); assert.match(setCookie, /SameSite=strict/i); cookie = setCookie.split(";")[0];
+    const setCookie = sessionCookieHeader(setup); assert.match(setCookie, /HttpOnly/i); assert.match(setCookie, /SameSite=strict/i); cookie = setCookie.split(";")[0];
     assert.equal((await (await request("session")).json()).user.spaceDescription, "");
     assert.equal((await (await request("session")).json()).user.siteQuickJump, false);
     assert.equal((await request("auth/setup", "POST", { username: "admin", password: "test-vault-password-123", spaceName: "Admin space", spaceIcon: "mist", spaceDescription: "Private collection" })).status, 409);
@@ -184,7 +185,7 @@ test("production API enforces registration, roles and owner isolation; personal 
     assert.equal((await request("auth/register", "POST", { ...account, spaceIcon: "javascript:alert(1)" }, false)).status, 400);
     assert.equal((await request("auth/register", "POST", { ...account, username: "a b" }, false)).status, 400);
     const signup = await request("auth/register", "POST", { ...account, role: "admin", certificateAccess: "enabled" }, false); assert.equal(signup.status, 200);
-    cookie = signup.headers.get("set-cookie")!.split(";")[0]; const aliceCookie = cookie;
+    cookie = sessionCookie(signup); const aliceCookie = cookie;
     const aliceStatus = await (await request("session")).json();
     assert.equal(aliceStatus.user.role, "user"); assert.equal(aliceStatus.user.username, "alice");
     assert.equal(aliceStatus.user.certificateAccess, "disabled");
@@ -307,7 +308,7 @@ test("production API enforces registration, roles and owner isolation; personal 
     cookie = aliceCookie;
     assert.equal((await request("vault")).status, 200);
     const aliceLogin = await request("auth/login", "POST", { username: "ALICE", password: account.password }, false); assert.equal(aliceLogin.status, 200);
-    cookie = aliceLogin.headers.get("set-cookie")!.split(";")[0];
+    cookie = sessionCookie(aliceLogin);
     assert.equal((await (await request("session")).json()).user.siteQuickJump, true);
     cookie = adminCookie;
     assert.ok(!JSON.stringify(vault).includes("private-site-password")); assert.ok(!JSON.stringify(vault).includes("JBSWY3DPEHPK3PXP"));
@@ -327,7 +328,7 @@ test("production API enforces registration, roles and owner isolation; personal 
     await request("auth/lock", "POST"); assert.equal((await request("vault")).status, 401);
     assert.equal((await request("site-settings", "PUT", website)).status, 401);
     assert.equal((await request("auth/login", "POST", { username: "admin", password: "wrong-password-long" })).status, 401);
-    const unlocked = await request("auth/login", "POST", { username: "admin", password: "test-vault-password-123", spaceName: "Admin space", spaceIcon: "mist", spaceDescription: "Private collection" }); cookie = unlocked.headers.get("set-cookie")!.split(";")[0];
+    const unlocked = await request("auth/login", "POST", { username: "admin", password: "test-vault-password-123", spaceName: "Admin space", spaceIcon: "mist", spaceDescription: "Private collection" }); cookie = sessionCookie(unlocked);
     assert.equal((await (await request("vault")).json()).sites.length, 2);
     await stop();
     const backupPath = join(directory, "backup.json"); writeFileSync(backupPath, JSON.stringify(backup));
@@ -339,7 +340,7 @@ test("production API enforces registration, roles and owner isolation; personal 
     assert.deepEqual(await (await request("site-settings", "GET", undefined, false)).json(), website);
     assert.equal((await request("vault")).status, 401);
     assert.deepEqual(await (await request("session")).json(), { initialized: true, authenticated: false, registrationOpen: false, registrationEmailVerificationEnabled: false, user: null });
-    const reopened = await request("auth/login", "POST", { username: "admin", password: "test-vault-password-123", spaceName: "Admin space", spaceIcon: "mist", spaceDescription: "Private collection" }); cookie = reopened.headers.get("set-cookie")!.split(";")[0];
+    const reopened = await request("auth/login", "POST", { username: "admin", password: "test-vault-password-123", spaceName: "Admin space", spaceIcon: "mist", spaceDescription: "Private collection" }); cookie = sessionCookie(reopened);
     assert.equal((await (await request("session")).json()).user.siteQuickJump, false);
     assert.equal((await (await request("vault")).json()).sites.length, 2);
     const restoredClickedSite = (await (await request("vault")).json()).sites.find((site: { name: string }) => site.name === input.name);
@@ -373,7 +374,7 @@ test("production API enforces registration, roles and owner isolation; personal 
     filename = aliceRestoredPath; cookie = ""; await start();
     assert.equal((await (await request("session")).json()).registrationOpen, false);
     const restoredAlice = await request("auth/login", "POST", { username: "alice", password: account.password }, false);
-    assert.equal(restoredAlice.status, 200); cookie = restoredAlice.headers.get("set-cookie")!.split(";")[0];
+    assert.equal(restoredAlice.status, 200); cookie = sessionCookie(restoredAlice);
     const restoredAliceUser = (await (await request("session")).json()).user;
     assert.equal(restoredAliceUser.role, "admin"); assert.equal(restoredAliceUser.spaceName, account.spaceName);
     assert.equal(restoredAliceUser.certificateAccess, "disabled");

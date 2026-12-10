@@ -1,3 +1,4 @@
+import { sessionCookie } from "./session-cookie";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
@@ -35,7 +36,6 @@ test("admin user API protects root, disables access, and resets encrypted vaults
   const oldPassword = "OriginalPassword2026"; const newPassword = "ResetPassword2026";
   const edited = { username: "member_updated", email: "updated@example.com", spaceName: "Updated space" };
   const login = (username: string, password: string) => request("auth/login", "POST", { username, password }, false);
-  const sessionCookie = (response: Response) => response.headers.get("set-cookie")!.split(";")[0];
   try {
     await start();
     for (const path of ["admin/users/2", "admin/users/2/status", "admin/users/2/storage-quota", "profile/password"]) assert.equal((await request(path, "PUT", {}, false)).status, 401);

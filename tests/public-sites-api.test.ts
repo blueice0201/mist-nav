@@ -1,3 +1,4 @@
+import { sessionCookie } from "./session-cookie";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
@@ -28,7 +29,7 @@ test("anonymous browsing includes public sites across owners without granting ed
     assert.deepEqual((await publicSites()).sites, []);
     const account = { username: "publicadmin", password: "public-api-password-2026", spaceName: "Space", spaceIcon: "mist", spaceDescription: "" };
     const setup = await request("auth/setup", "POST", account); assert.equal(setup.status, 200);
-    cookie = setup.headers.get("set-cookie")!.split(";")[0];
+    cookie = sessionCookie(setup);
     const input = { name: "Public example", description: "Shared", categoryId: null, credentialId: null, links: ["https://example.com"], pinned: false };
     const added = await request("sites", "POST", { ...input, isPublic: true, tags: [" 文档 ", "DevTools", "devtools"], newCredential: { title: "Hidden", username: "hidden@example.com", password: "hidden-password" }, totpSecret: "JBSWY3DPEHPK3PXP" });
     assert.equal(added.status, 201); const { id } = await added.json();
@@ -52,14 +53,14 @@ test("anonymous browsing includes public sites across owners without granting ed
     const settings = await (await request("site-settings")).json();
     assert.equal((await request("site-settings", "PUT", { ...settings, registrationOpen: true })).status, 200);
     const signup = await request("auth/register", "POST", { ...account, username: "publicother" }); assert.equal(signup.status, 200);
-    cookie = signup.headers.get("set-cookie")!.split(";")[0];
+    cookie = sessionCookie(signup);
     assert.equal((await request(`sites/${id}`, "PUT", { ...input, isPublic: false })).status, 404);
     assert.equal((await request(`sites/${id}/archive`, "PUT", { archived: true })).status, 404);
     assert.deepEqual((await (await request("vault")).json()).sites, []);
     assert.equal((await request("sites", "POST", { ...input, name: "Other public", isPublic: true })).status, 201);
     assert.equal((await publicSites()).sites.length, 2);
     const login = await request("auth/login", "POST", { username: account.username, password: account.password });
-    assert.equal(login.status, 200); cookie = login.headers.get("set-cookie")!.split(";")[0];
+    assert.equal(login.status, 200); cookie = sessionCookie(login);
     assert.equal((await request(`sites/${id}`, "PUT", { ...input, credentialId, isPublic: false })).status, 200);
     assert.deepEqual((await publicSites()).sites.map((site: { name: string }) => site.name), ["Other public"]);
     assert.equal((await request(`sites/${id}`, "PUT", { ...input, credentialId, isPublic: true })).status, 200);

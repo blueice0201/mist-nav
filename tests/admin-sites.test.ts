@@ -1,3 +1,4 @@
+import { sessionCookie } from "./session-cookie";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync } from "node:fs";
@@ -112,11 +113,11 @@ test("admin site API enforces authentication, validates metadata and updates oth
     }
     const profile = { password: "TestPassword2026", spaceName: "Space", spaceIcon: "mist", spaceDescription: "" };
     const setup = await request("auth/setup", "POST", { ...profile, username: "root" }); assert.equal(setup.status, 200);
-    const root = setup.headers.get("set-cookie")!.split(";")[0];
+    const root = sessionCookie(setup);
     const settings = await (await request("site-settings")).json();
     assert.equal((await request("site-settings", "PUT", { ...settings, registrationOpen: true }, root)).status, 200);
     const registration = await request("auth/register", "POST", { ...profile, username: "member" }); assert.equal(registration.status, 200);
-    const member = registration.headers.get("set-cookie")!.split(";")[0];
+    const member = sessionCookie(registration);
     const created = await request("sites", "POST", { ...input, credentialId: null }, member); assert.equal(created.status, 201);
     const { id } = await created.json(); const path = `admin/sites/${id}`;
     for (const cookie of ["", member]) for (const [method, data] of [["GET", undefined], ["PUT", { ...input, archived: true }], ["DELETE", undefined]] as const) assert.equal((await request(path, method, data, cookie)).status, cookie ? 403 : 401);

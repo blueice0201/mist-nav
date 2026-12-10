@@ -26,7 +26,11 @@ type SiteFormTab = (typeof SITE_FORM_TABS)[number]["value"];
 
 type LinkDrop = { id: string; after: boolean };
 type LinkDrag = { id: string; pointerId: number; startX: number; startY: number; x: number; y: number; active: boolean; drop: LinkDrop | null };
-type CredentialFields = { version: string; username: string; password: string; originalUsername: string; originalPassword: string; error: string };
+type CredentialFields = { version: string; username: string | null; password: string; originalUsername: string; originalPassword: string; error: string };
+
+function emptyCredentialFields(version: string): CredentialFields {
+  return { version, username: "", password: "", originalUsername: "", originalPassword: "", error: "" };
+}
 
 export function SiteForm({ open, onOpenChange, site, data, defaultCategory, onSave, onSaveCredential, onDeleteCredential, onDelete }: { open: boolean; onOpenChange: (open: boolean) => void; site?: Site; data: VaultData; defaultCategory?: number; onSave: (values: SiteInput, id?: number) => Promise<void>; onSaveCredential: (values: CredentialInput, id?: number) => Promise<number>; onDeleteCredential: (id: number) => Promise<void>; onDelete: (id: number) => Promise<void> }) {
   const [name, setName] = useState(site?.name || ""); const [description, setDescription] = useState(site?.description || "");
@@ -49,10 +53,9 @@ export function SiteForm({ open, onOpenChange, site, data, defaultCategory, onSa
   const [categoryId, setCategoryId] = useState(site?.categoryId ? String(site.categoryId) : defaultCategory ? String(defaultCategory) : "");
   const [credentialId, setCredentialId] = useState(site?.credentialId ? String(site.credentialId) : "none");
   const siteLoginVersion = !site ? "direct" : site.loginUsername || site.hasLoginPassword ? `site-${site.id}-${site.updatedAt}` : site.credentialId ? `legacy-${site.credentialId}` : "direct";
-  const [credentialFields, setCredentialFields] = useState<CredentialFields>({ version: siteLoginVersion === "direct" ? "direct" : "pending", username: "", password: "", originalUsername: "", originalPassword: "", error: "" });
+  const [storedFields, setCredentialFields] = useState(() => emptyCredentialFields("direct-0"));
   const [credentialRetry, setCredentialRetry] = useState(0);
   const [credentialPick, setCredentialPick] = useState<{ id: number; token: number } | null>(null);
-  const siteLoginRequest = useRef("");
   const credentialPickRequest = useRef("");
   const [links, setLinks] = useState(() => (site?.links || [""]).map((url) => ({ id: randomId(), url })));
   const [credentialDialog, setCredentialDialog] = useState<{ id?: number } | null>(null);
@@ -77,40 +80,35 @@ export function SiteForm({ open, onOpenChange, site, data, defaultCategory, onSa
   const selectedCredential = data.credentials.find((item) => String(item.id) === credentialId);
   const pickedCredential = credentialPick ? data.credentials.find((item) => item.id === credentialPick.id) : undefined;
   const activeLoginVersion = credentialPick ? `pick-${credentialPick.id}-${credentialPick.token}-${credentialRetry}` : `${siteLoginVersion}-${credentialRetry}`;
+  const credentialFields = !credentialPick && siteLoginVersion === "direct" && storedFields.version !== activeLoginVersion
+    ? emptyCredentialFields(activeLoginVersion) : storedFields;
+  const legacyId = site?.credentialId;
+  const siteId = site?.id;
+  const siteUsername = site?.loginUsername ?? "";
+  const legacyUsername = data.credentials.find(item => item.id === legacyId)?.username ?? "";
   const credentialLoading = credentialFields.version !== activeLoginVersion;
   const credentialError = credentialLoading ? "" : credentialFields.error;
-  const username = credentialLoading ? (credentialPick ? pickedCredential?.username || "" : site?.loginUsername || "") : credentialFields.username;
+  const username = credentialLoading ? (credentialPick ? pickedCredential?.username || "" : site?.loginUsername || "") : credentialFields.username ?? legacyUsername;
   const password = credentialLoading ? "" : credentialFields.password;
   useEffect(() => {
-    if (!open) return;
+    if (!open || siteLoginVersion === "direct") return;
     const version = `${siteLoginVersion}-${credentialRetry}`;
-    if (siteLoginRequest.current === version) return;
-    siteLoginRequest.current = version;
-    const keepPick = (current: CredentialFields) => current.version === "loading" || current.version.startsWith("pick-");
-    if (siteLoginVersion === "direct") {
-      setCredentialFields((current) => keepPick(current) || current.version === version ? current : { version, username: "", password: "", originalUsername: "", originalPassword: "", error: "" });
-      return;
-    }
     const controller = new AbortController();
     const apply = (fields: CredentialFields) => {
-      if (!controller.signal.aborted) setCredentialFields((current) => keepPick(current) ? current : fields);
+      if (!controller.signal.aborted) setCredentialFields((current) => current.version === "loading" || current.version.startsWith("pick-") || current.version === version ? current : fields);
     };
-    const failed = (message: string) => apply({ version, username: site?.loginUsername || "", password: "", originalUsername: site?.loginUsername || "", originalPassword: "", error: message });
-    const legacyUsername = site?.credentialId ? data.credentials.find((item) => item.id === site.credentialId)?.username || "" : "";
-    if (site && (site.loginUsername || site.hasLoginPassword)) {
-      api<{ username: string; password: string }>(`sites/${site.id}/login`, { method: "POST", signal: controller.signal }).then((value) => {
+    const failed = (message: string) => apply({ version, username: siteUsername, password: "", originalUsername: siteUsername, originalPassword: "", error: message });
+    if (siteLoginVersion.startsWith("site-")) {
+      api<{ username: string; password: string }>(`sites/${siteId}/login`, { method: "POST", signal: controller.signal }).then((value) => {
         apply({ version, username: value.username, password: value.password, originalUsername: value.username, originalPassword: value.password, error: "" });
       }).catch((err) => failed(err instanceof Error ? err.message : "登录信息加载失败"));
-    } else if (site?.credentialId) {
-      api<{ password: string }>(`credentials/${site.credentialId}/reveal`, { method: "POST", body: JSON.stringify({ kind: "password" }), signal: controller.signal }).then((value) => {
-        apply({ version, username: legacyUsername, password: value.password, originalUsername: "", originalPassword: "", error: "" });
+    } else if (legacyId) {
+      api<{ password: string }>(`credentials/${legacyId}/reveal`, { method: "POST", body: JSON.stringify({ kind: "password" }), signal: controller.signal }).then((value) => {
+        apply({ version, username: null, password: value.password, originalUsername: "", originalPassword: "", error: "" });
       }).catch((err) => failed(err instanceof Error ? err.message : "凭据加载失败"));
     }
-    return () => {
-      controller.abort();
-      if (siteLoginRequest.current === version) siteLoginRequest.current = "";
-    };
-  }, [open, site, siteLoginVersion, credentialRetry]);
+    return () => controller.abort();
+  }, [open, siteId, siteUsername, legacyId, siteLoginVersion, credentialRetry]);
   useEffect(() => {
     if (!open || !credentialPick || !pickedCredential) return;
     const version = `pick-${credentialPick.id}-${credentialPick.token}-${credentialRetry}`;
@@ -377,8 +375,8 @@ export function SiteForm({ open, onOpenChange, site, data, defaultCategory, onSa
           <Button type="button" variant="ghost" size="sm" className="site-form-credential-edit" aria-hidden={!selectedCredential} disabled={busy || !selectedCredential} onClick={() => { if (selectedCredential) setCredentialDialog({ id: selectedCredential.id }); }}><KeyRound size={14} />查看或编辑凭据</Button>
           <div className="credential-fields">
             <div className="form-row">
-              <label className="field">登录账号<Input autoComplete="off" placeholder="邮箱或用户名" maxLength={320} value={username} disabled={busy || credentialLoading || !!credentialError} onChange={(event) => setCredentialFields((previous) => ({ ...previous, username: event.target.value }))} /></label>
-              <label className="field">密码<Input type="password" autoComplete="new-password" placeholder="网站的登录密码" maxLength={4096} value={password} disabled={busy || credentialLoading || !!credentialError} onChange={(event) => setCredentialFields((previous) => ({ ...previous, password: event.target.value }))} /></label>
+              <label className="field">登录账号<Input autoComplete="off" placeholder="邮箱或用户名" maxLength={320} value={username} disabled={busy || credentialLoading || !!credentialError} onChange={(event) => setCredentialFields({ ...credentialFields, username: event.target.value })} /></label>
+              <label className="field">密码<Input type="password" autoComplete="new-password" placeholder="网站的登录密码" maxLength={4096} value={password} disabled={busy || credentialLoading || !!credentialError} onChange={(event) => setCredentialFields({ ...credentialFields, password: event.target.value })} /></label>
             </div>
             <label className="field">{site?.hasTotp ? "更换站点验证器密钥" : "站点验证器密钥"}<span className="optional">可选</span><span className="totp-secret-field"><Input autoComplete="off" placeholder={site?.hasTotp ? "留空保留原密钥" : "Base32 密钥或 otpauth:// 链接"} value={totpSecret} maxLength={2048} disabled={busy || clearTotp} onChange={(e) => setTotpSecret(e.target.value)} type="password" /><Button type="button" variant="ghost" size="icon" className="totp-scan-button" aria-label="扫描或上传验证器二维码" disabled={busy || clearTotp} onClick={openTotpScanner}><QrCode size={18} aria-hidden="true" /></Button></span></label>
             <input ref={totpFileInputRef} className="totp-file-input" type="file" accept="image/*" aria-label="上传验证器二维码图片" onChange={decodeTotpImage} />

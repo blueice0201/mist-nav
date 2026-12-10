@@ -1,3 +1,4 @@
+import { sessionCookie } from "./session-cookie";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
@@ -52,7 +53,7 @@ test("notes API checks owner isolation, admin password management, timeline, sha
   const account = (username: string) => ({ username, password: `${username}-password-123`, spaceName: username, spaceIcon: "mist" });
   async function login(path: string, user: string) {
     const res = await request(path, "", json("POST", account(user))); assert.equal(res.status, 200, await res.text());
-    return res.headers.get("set-cookie")!.split(";")[0];
+    return sessionCookie(res);
   }
   const cookieId = async (cookie: string) => (await (await request("session", cookie)).json()).user.id as number;
   const quota = (id: number) => {

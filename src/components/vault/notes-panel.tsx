@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useId, useImperativeHandle, useLayoutEffect, useRef, useState, type CSSProperties, type FormEvent, type Ref, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import * as Popover from "@radix-ui/react-popover";
-import { Archive, ArchiveRestore, CalendarDays, ChevronDown, ChevronLeft, ChevronRight, Check, Ellipsis, KeyRound, Link, Loader2, LockKeyhole, LockKeyholeOpen, Pencil, Pin, Plus, Search, Settings, SortDesc, Trash2, X } from "lucide-react";
+import { Archive, ArchiveRestore, CalendarDays, ChevronDown, ChevronLeft, ChevronRight, Check, Ellipsis, KeyRound, Link, Loader2, LockKeyhole, LockKeyholeOpen, Pencil, Pin, Search, Settings, SortDesc, Trash2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ExpandableSearch, type ExpandableSearchHandle } from "@/components/ui/expandable-search";
 import { InputSweep } from "@/components/ui/input-sweep";
@@ -507,12 +507,19 @@ export function NotesPanel({ version, onChange, searchRef, active, scrollRef, mo
     } finally { setOrganizing(false); }
   }
   async function reorderNotes(ids: number[]) {
+    if (organizing) return;
+    const byId = new Map(page.items.map(note => [note.id, note]));
+    const items = ids.map(id => byId.get(id)!);
+    setPage({ ...page, items });
+    setOrganizing(true);
     try {
       // Locked notes are skipped server-side, so one request can update the whole page.
       await reorderNotesRequest(ids);
     } catch (error) {
+      setPage(current => current.items === items ? page : current);
       toast.error(explain(error));
     } finally {
+      setOrganizing(false);
       onChange();
     }
   }

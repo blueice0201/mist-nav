@@ -439,10 +439,10 @@ export async function catalog(deps: SyncDeps, userId: number, key: Uint8Array = 
   return catalogOwners(deps, userId, userId, key, targetUrl, targetUserId);
 }
 
-export async function catalogOwners(deps: SyncDeps, viewerUserId: number, ownerUserId: number, key: Uint8Array = new Uint8Array(), targetUrl?: string | null, targetUserId?: number | null): Promise<SyncCatalog> {
+export async function catalogOwners(deps: SyncDeps, viewerUserId: number, ownerUserId: number | "first", key: Uint8Array = new Uint8Array(), targetUrl?: string | null, targetUserId?: number | null): Promise<SyncCatalog> {
   const allRows = await deps.database.query<Record<string, unknown>>("SELECT id, username FROM users ORDER BY id ASC LIMIT 500");
   const allUsers: SyncOwner[] = allRows.map((row) => ({ id: Number(row.id), username: String(row.username) }));
-  const ownerRows = ownerUserId > 0
+  const ownerRows = ownerUserId === "first" ? allRows.slice(0, 1) : ownerUserId > 0
     ? await deps.database.query<Record<string, unknown>>("SELECT id, username FROM users WHERE id = ? LIMIT 1", [ownerUserId])
     : allRows;
   const owners: SyncOwner[] = ownerRows.map((row) => ({ id: Number(row.id), username: String(row.username) }));

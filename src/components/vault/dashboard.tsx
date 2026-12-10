@@ -1,5 +1,7 @@
 "use client";
+import dynamic from "next/dynamic";
 import Link from "next/link";
+import * as Popover from "@radix-ui/react-popover";
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { flushSync } from "react-dom";
 import { Archive, ArrowDownWideNarrow, ArrowUpRight, Check, ChevronRight, Command, Folder, Globe2, Grid2X2, KeyRound, List, Loader2, LockKeyhole, LogIn, LogOut, Menu, Moon, MousePointer2, NotebookPen, Palette, PanelLeftClose, PanelLeftOpen, Plus, Search, ShieldCheck, SlidersHorizontal, Sun, UserRound, X } from "lucide-react";
@@ -34,7 +36,7 @@ import type { SiteSettings } from "@/lib/site-settings";
 import { palettes } from "@/lib/appearance";
 import { AmbientBackground } from "@/components/ambient-background";
 import { AppearanceSettings, useAppearance } from "./appearance-settings";
-import { FileKey2 } from "lucide-react";
+import { Braces, Clock, Dices, FileKey2, Hash, KeySquare, Wrench } from "lucide-react";
 import { CertificatePanel } from "./certificate-panel";
 import { Memo, type MemoHandle } from "./memo";
 import { NotesPanel } from "./notes-panel";
@@ -43,7 +45,16 @@ import { readWorkspaceSelection, rememberWorkspaceSelection, useSidebarState } f
 import { useWorkspaceCategory, useWorkspaceHandoff, type WorkspaceJump } from "./workspace-scroll";
 import { restoreWorkspaceSelection, workspaceNeighbors, type CategoryAnchor, type ScrollDirection, type WorkspaceModule } from "@/lib/workspace-scroll";
 
-type Filter = Exclude<SiteFilter, CategoryAnchor | "archived"> | "notes";
+const ToolPanel = dynamic(() => import("./tool-panel"));
+const workspaceTools = [
+  { id: "json", label: "JSON 工具", icon: Braces },
+  { id: "random", label: "随机字符生成", icon: Dices },
+  { id: "aes", label: "AES 密钥生成", icon: KeyRound },
+  { id: "rsa", label: "RSA 密钥对生成", icon: KeySquare },
+  { id: "hash", label: "文本哈希生成器", icon: Hash },
+  { id: "timestamp", label: "时间戳转换器", icon: Clock },
+] as const;
+type Filter = Exclude<SiteFilter, CategoryAnchor | "archived"> | "notes" | typeof workspaceTools[number]["id"];
 const emptyVault = (): VaultData => ({ categories: [], credentials: [], sites: [], certificates: [] });
 const siteSortOptions = [{ value: "default", label: "默认排序" }, { value: "name", label: "名称排序" }, { value: "updated", label: "最近更新" }, { value: "clicks", label: "点击次数" }];
 function categoryJump(categories: Category[], category: CategoryAnchor): WorkspaceJump {
@@ -98,6 +109,7 @@ export function Dashboard({ settings, hitokoto }: { settings: SiteSettings; hito
   // Settings subviews share a dialog and backdrop so returning stays steady.
   const settingsVisible = settingsOpen && !authOpen && !appearanceOpen;
   const [mobileOpen, setMobileOpen] = useState(false); const [siteForm, setSiteForm] = useState<{ site?: Site; defaultCategory?: number } | null>(null);
+  const [toolsOpen, setToolsOpen] = useState(false);
   const [credentialDialog, setCredentialDialog] = useState<{ credentialId?: number; siteId?: number } | null>(null);
   const [selectedSiteId, setSelectedSiteId] = useState<number | null>(null);
   const [unlockedAccess, setUnlockedAccess] = useState<Set<number>>(() => new Set());
@@ -424,7 +436,9 @@ export function Dashboard({ settings, hitokoto }: { settings: SiteSettings; hito
     }
     return true;
   });
-  const { pinned, mainSites } = useMemo(() => siteCollections(data, filter === "notes" ? "all" : filter, search, sort), [data, filter, search, sort]);
+  const activeTool = workspaceTools.find(tool => tool.id === filter);
+  const siteFilter = filter === "certificates" || filter === "pinned" ? filter : "all";
+  const { pinned, mainSites } = useMemo(() => siteCollections(data, siteFilter, search, sort), [data, siteFilter, search, sort]);
   const archivedSites = useMemo(() => !locked ? siteCollections(data, "archived", "", "default").mainSites : [], [data, locked]);
   const sitesView = !locked && filter === "all";
   const groupedSites = useMemo(() => sitesView
@@ -437,7 +451,7 @@ export function Dashboard({ settings, hitokoto }: { settings: SiteSettings; hito
   const certificateAllowed = !locked && status.user?.certificateAccess === "enabled";
   const notesView = filter === "notes" && notesAllowed;
   const certificateView = filter === "certificates" && certificateAllowed;
-  const showSiteToolbar = !notesView && !certificateView;
+  const showSiteToolbar = !activeTool && !notesView && !certificateView;
   const hasPins = !loading && pinned.length > 0;
   const scrollCategory = useWorkspaceCategory(workspaceContentRef, loading ? null : groupedSites, jump, rememberCategory, showSiteToolbar);
   let selectedCategory = sitesView ? scrollCategory ?? categoryEntries[0]?.category.id ?? "uncategorized" : null;
@@ -504,7 +518,7 @@ export function Dashboard({ settings, hitokoto }: { settings: SiteSettings; hito
         <Tooltip content={compact ? path : ""}><button type="button" className={cn("nav-item category-nav-item", selectedCategory === category.id && "active")} aria-label={path} title={compact ? undefined : path} onClick={() => chooseCategory(category.id)} aria-current={selectedCategory === category.id ? "location" : undefined}><span className="category-folder"><CategoryIcon icon={category.icon} size={16} strokeWidth={1.6} /></span><span>{category.name}</span></button></Tooltip>
         {hasChildren && <button type="button" className="category-expand" inert={compact} aria-hidden={compact || undefined} aria-label={`${expanded ? "收起" : "展开"}${category.name}`} aria-expanded={expanded} onClick={() => toggleCategory(category.id)}><ChevronRight size={13} aria-hidden="true" className={cn(expanded && "expanded")} /></button>}
       </div>;
-    })}<Tooltip content={compact ? locked ? "公开" : "未分类" : ""}><button className={cn("nav-item category-nav-item", (locked || selectedCategory === "uncategorized") && "active")} aria-label={locked ? "公开" : "未分类"} aria-current={locked ? "page" : selectedCategory === "uncategorized" ? "location" : undefined} onClick={() => locked ? chooseFilter("all") : chooseCategory("uncategorized")}>{locked ? <Globe2 size={16} strokeWidth={1.5} /> : <Folder size={16} strokeWidth={1.5} />}<span>{locked ? "公开" : "未分类"}</span></button></Tooltip></nav>
+    })}<Tooltip content={compact ? locked ? "公开" : "未分类" : ""}><button className={cn("nav-item category-nav-item", ((locked && !activeTool) || selectedCategory === "uncategorized") && "active")} aria-label={locked ? "公开" : "未分类"} aria-current={locked && !activeTool ? "page" : selectedCategory === "uncategorized" ? "location" : undefined} onClick={() => locked ? chooseFilter("all") : chooseCategory("uncategorized")}>{locked ? <Globe2 size={16} strokeWidth={1.5} /> : <Folder size={16} strokeWidth={1.5} />}<span>{locked ? "公开" : "未分类"}</span></button></Tooltip></nav>
     {certificateAllowed && <nav aria-label="监测管理"><Tooltip content={compact ? "证书监测" : ""}><button className={cn("nav-item", certificateView && "active")} aria-label="证书监测" aria-current={certificateView ? "page" : undefined} onClick={() => requireUnlocked(() => chooseFilter("certificates"))}><FileKey2 size={17} strokeWidth={1.7} /><span>证书监测</span><small>{data.certificates.length}</small></button></Tooltip></nav>}
     {notesAllowed && <nav aria-label="个人记录"><Tooltip content={compact ? "随手记" : ""}><button type="button" className={cn("nav-item", notesView && "active")} aria-label="随手记" aria-current={notesView ? "page" : undefined} onClick={() => chooseFilter("notes")}><NotebookPen size={17} strokeWidth={1.7} /><span>随手记</span></button></Tooltip></nav>}
     </div>}
@@ -537,8 +551,26 @@ export function Dashboard({ settings, hitokoto }: { settings: SiteSettings; hito
   return <div className="app-root"><a className="skip-link" href="#workspace">跳到主内容</a><AmbientBackground />
     <div className="workspace-scroll-gutter" ref={scrollGutterRef} aria-hidden="true" />
     <div className={cn("app-shell", sidebarCollapsed && "sidebar-collapsed", wide && "wide-display")}><aside className="desktop-sidebar" id="desktop-navigation" aria-label="站点导航" ref={desktopSidebarRef}><SiteBrand settings={settings} spaceName={status.user?.spaceName} />{sidebar(sidebarCollapsed)}</aside><main className="workspace" id="workspace">
-      <header className="topbar"><div className="breadcrumb"><button className="mobile-menu-button" aria-label="打开导航菜单" onClick={() => setMobileOpen(true)}><Menu size={21} /></button><span className="breadcrumb-home" aria-busy={loading}><Globe2 size={14} />{loading ? <span className="dashboard-placeholder breadcrumb-placeholder" aria-hidden="true" /> : <span className="dashboard-reveal">{status.user?.spaceName || "公开导航"}</span>}</span><span className="breadcrumb-divider">/</span><span>{locked ? "公开站点" : filter === "all" ? "全部站点" : heading}</span></div><div className="topbar-actions"><span className="today">{today}</span><Tooltip content={dark ? "切换浅色模式" : "切换深色模式"} side="bottom"><button className="topbar-icon" onClick={toggleTheme} aria-label={dark ? "切换浅色模式" : "切换深色模式"}>{dark ? <Sun size={17} /> : <Moon size={17} />}</button></Tooltip>
+      <header className="topbar"><div className="breadcrumb"><button className="mobile-menu-button" aria-label="打开导航菜单" onClick={() => setMobileOpen(true)}><Menu size={21} /></button><span className="breadcrumb-home" aria-busy={loading}><Globe2 size={14} />{loading ? <span className="dashboard-placeholder breadcrumb-placeholder" aria-hidden="true" /> : <span className="dashboard-reveal">{status.user?.spaceName || "公开导航"}</span>}</span><span className="breadcrumb-divider">/</span><span>{activeTool?.label ?? (locked ? "公开站点" : filter === "all" ? "全部站点" : heading)}</span></div><div className="topbar-actions"><span className="today">{today}</span><Tooltip content={dark ? "切换浅色模式" : "切换深色模式"} side="bottom"><button className="topbar-icon" onClick={toggleTheme} aria-label={dark ? "切换浅色模式" : "切换深色模式"}>{dark ? <Sun size={17} /> : <Moon size={17} />}</button></Tooltip>
         <Tooltip content="主题与动效" side="bottom"><button type="button" className="topbar-icon theme-trigger" aria-label="主题与动效" onClick={() => setAppearanceOpen(true)}><Palette size={18} /></button></Tooltip>
+        <Popover.Root open={toolsOpen} onOpenChange={setToolsOpen}>
+          <Popover.Trigger className="workspace-tools-trigger" aria-label="工具" data-active={!!activeTool}>
+            <Wrench size={18} strokeWidth={1.8} aria-hidden="true" />
+          </Popover.Trigger>
+          <Popover.Portal>
+            <Popover.Content className="workspace-tools-menu" aria-label="工具" align="end" sideOffset={8} collisionPadding={12}>
+              {workspaceTools.map(({ id, label, icon: Icon }) => (
+                <button key={id} type="button" aria-current={filter === id ? "page" : undefined} onClick={() => {
+                  setToolsOpen(false);
+                  if (filter !== id) chooseFilter(id);
+                }}>
+                  <Icon size={17} strokeWidth={1.7} aria-hidden="true" /><span>{label}</span>
+                  {filter === id && <Check size={15} aria-hidden="true" />}
+                </button>
+              ))}
+            </Popover.Content>
+          </Popover.Portal>
+        </Popover.Root>
         {workspaceLockButton(true)}
         {(certificateView || (notesView && notesOwnerId === userId)) && <div className="mobile-panel-tools-slot" ref={setMobilePanelToolsSlot} />}
         {showSiteToolbar && <MobileSiteTools key={mobileToolsKey} triggerRef={mobileToolsTriggerRef} query={search.trim()} view={view} sort={sort} sortOptions={siteSortOptions} onSearch={focusSiteSearch} onViewChange={setView} onSortChange={setSort} />}
@@ -549,7 +581,7 @@ export function Dashboard({ settings, hitokoto }: { settings: SiteSettings; hito
       <div className="workspace-content" ref={workspaceContentRef}>
         {loadError && <div className="connection-error" role="alert"><span>{loadError}，{locked ? "请重新连接以查看公开站点" : "请重新连接以更新列表"}。</span><button onClick={() => { setLoading(true); void load(); }}>重新连接</button></div>}
         {notesAllowed && notesOwnerId === userId && <div key={userId} hidden={!notesView}><NotesPanel active={notesView} scrollRef={workspaceContentRef} version={notesVersion} onChange={notesChanged} searchRef={notesView ? panelSearchRef : null} mobileToolsSlot={mobilePanelToolsSlot} mobileToolsKey={mobileToolsKey} wide={wide} onToggleWide={() => updateAppearance({ wide: !wide })} /></div>}
-        {notesView ? null : certificateView && status.user ? <CertificatePanel certificates={data.certificates} userEmail={status.user.email} refresh={refresh} searchRef={panelSearchRef} mobileToolsSlot={mobilePanelToolsSlot} mobileToolsKey={mobileToolsKey} /> : <>
+        {activeTool ? <ToolPanel id={activeTool.id} title={activeTool.label} tools={workspaceTools} onSelectTool={chooseFilter} /> : notesView ? null : certificateView && status.user ? <CertificatePanel certificates={data.certificates} userEmail={status.user.email} refresh={refresh} searchRef={panelSearchRef} mobileToolsSlot={mobilePanelToolsSlot} mobileToolsKey={mobileToolsKey} /> : <>
         <div data-site-toolbar-anchor aria-hidden="true" />
         <div className={cn("site-toolbar", hasPins && "with-pins")} data-site-toolbar>
           <div className="search-and-controls" data-mobile-search-open={mobileSearchOpen}>

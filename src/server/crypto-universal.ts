@@ -1,5 +1,8 @@
 import { scrypt as nodeScrypt } from "node:crypto";
 import { normalizeTotpSecret } from "../lib/validation";
+import { bytesToHex, bytesToBase64 } from "../lib/byte-encoding";
+
+export { bytesToHex, bytesToBase64 };
 
 const encoder = new TextEncoder();
 
@@ -8,16 +11,6 @@ export function hexToBytes(value: string) {
   const bytes = new Uint8Array(value.length / 2);
   for (let index = 0; index < bytes.length; index++) bytes[index] = Number.parseInt(value.slice(index * 2, index * 2 + 2), 16);
   return bytes;
-}
-
-export function bytesToHex(value: Uint8Array) {
-  return Array.from(value, (byte) => byte.toString(16).padStart(2, "0")).join("");
-}
-
-export function bytesToBase64(value: Uint8Array) {
-  let text = "";
-  for (let index = 0; index < value.length; index += 0x8000) text += String.fromCharCode(...value.subarray(index, index + 0x8000));
-  return btoa(text);
 }
 
 export function base64ToBytes(value: string) {

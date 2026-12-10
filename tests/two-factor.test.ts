@@ -1,3 +1,4 @@
+import { sessionCookie } from "./session-cookie";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
@@ -31,13 +32,12 @@ test("production two-factor API requires both factors, consumes codes once, revo
     if (child && child.exitCode === null) { const exited = new Promise<void>((res) => child!.once("exit", () => res())); child.kill(); await exited; }
   }
   const login = (code?: string) => request("auth/login", "POST", { username: "owner", password, ...(code ? { code } : {}) }, "");
-  const cookieOf = (response: Response) => response.headers.get("set-cookie")!.split(";")[0];
   try {
     await start();
     assert.equal((await request("two-factor/setup", "POST", { password })).status, 401);
     const created = await request("auth/setup", "POST", { username: "owner", password, spaceName: "Test space", spaceIcon: "mist", spaceDescription: "Temporary test account" });
-    assert.equal(created.status, 200); cookie = cookieOf(created);
-    const secondSession = cookieOf(await login());
+    assert.equal(created.status, 200); cookie = sessionCookie(created);
+    const secondSession = sessionCookie(await login());
     assert.equal((await request("two-factor/setup", "POST", { password: "incorrect-password" })).status, 400);
     assert.equal((await request("two-factor/confirm", "POST", { code: "123456" })).status, 400);
     assert.equal((await request("two-factor/setup", "POST", { password })).status, 200);
@@ -69,7 +69,7 @@ test("production two-factor API requires both factors, consumes codes once, revo
     const badCode = await login(invalidCode); assert.equal(badCode.status, 401); assert.equal(badCode.headers.get("set-cookie"), null);
     assert.equal((await login(usedCode)).status, 401);
     const newTotp = generateTotp(enrollment.secret, Date.now() + 30000).code;
-    const totpLogin = await login(newTotp); assert.equal(totpLogin.status, 200); const totpCookie = cookieOf(totpLogin);
+    const totpLogin = await login(newTotp); assert.equal(totpLogin.status, 200); const totpCookie = sessionCookie(totpLogin);
     const replay = await Promise.all([login(newTotp), login(newTotp)]); replay.forEach((response) => assert.equal(response.status, 401));
     const recovered = await login(recoveryCodes[0]); assert.equal(recovered.status, 200);
     assert.equal((await login(recoveryCodes[0])).status, 401);
@@ -86,7 +86,7 @@ test("production two-factor API requires both factors, consumes codes once, revo
     const backupPath = join(directory, "backup.json"); filename = join(directory, "restored.db"); writeFileSync(backupPath, JSON.stringify(backup));
     const restored = spawnSync(process.execPath, ["scripts/restore.mjs", backupPath, filename], { cwd: project, encoding: "utf8" }); assert.equal(restored.status, 0, restored.stderr);
     cookie = ""; await start(); assert.equal((await login()).status, 400); assert.equal((await login(recoveryCodes[0])).status, 401);
-    const restoredLogin = await login(replacement[0]); assert.equal(restoredLogin.status, 200); cookie = cookieOf(restoredLogin);
+    const restoredLogin = await login(replacement[0]); assert.equal(restoredLogin.status, 200); cookie = sessionCookie(restoredLogin);
     const restoredStatus = await (await request("session", "GET")).json(); assert.equal(restoredStatus.user.id, user.id); assert.equal(restoredStatus.user.twoFactorEnabled, true);
     assert.equal((await login(replacement[0])).status, 401);
     assert.equal((await request("two-factor/disable", "POST", { password, code: replacement[1] })).status, 200);

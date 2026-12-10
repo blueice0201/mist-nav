@@ -146,7 +146,6 @@ export function AdminNoteDialog({ note, trigger, onClose, onSaved }: {
   {shareOpen && <AdminNoteShareDialog
     noteId={note.id}
     noteLabel={`笔记 #${note.id} · 所属用户：${detail?.ownerUsername ?? note.ownerUsername}`}
-    trigger={shareTrigger.current}
     onCountChange={setShareCount}
     onClose={() => setShareOpen(false)}
   />}

@@ -126,8 +126,8 @@ export async function handleCloudflare(request: NextRequest, context: RouteConte
          if (path[2] === "key" && method === "POST") { const { action } = z.object({ action: z.enum(["generate", "rotate"]) }).strict().parse(await body(request)); return json(await sync.issueSyncKey(sync.deps, action)); }
          if (path[2] === "key" && method === "DELETE") return json(await sync.revokeSyncKey(sync.deps));
          if (path[2] === "catalog" && method === "GET") {
-           const section = z.union([z.literal("all"), z.literal("self"), z.coerce.number().int().positive()]).optional().parse(request.nextUrl.searchParams.get("section"));
-           const ownerId = section === "all" ? 0 : typeof section === "number" ? section : userId;
+           const section = z.union([z.literal("all"), z.literal("self"), z.literal("first"), z.coerce.number().int().positive()]).optional().parse(request.nextUrl.searchParams.get("section"));
+           const ownerId = section === "all" ? 0 : section === "self" || section === undefined ? userId : section;
            const target = request.nextUrl.searchParams.get("targetUserId");
            const targetUserId = target ? z.coerce.number().int().positive().parse(target) : null;
            return json(await sync.catalogOwners(sync.deps, userId, ownerId, session.key, request.nextUrl.searchParams.get("target"), targetUserId));

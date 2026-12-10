@@ -45,22 +45,15 @@ export function useWorkspaceCategory(
     const content = contentRef.current;
     if (!content || !showSiteToolbar) return;
     const toolbar = content.querySelector<HTMLElement>(toolbarSelector);
-    const toolbarAnchor = content.querySelector<HTMLElement>("[data-site-toolbar-anchor]");
-    if (!toolbar || !toolbarAnchor) return;
+    if (!toolbar) return;
     const results = content.querySelector<HTMLElement>("[data-site-results]");
     const sections = Array.from(content.querySelectorAll<HTMLElement>(categorySelector));
     let frame = 0;
     function sync() {
       frame = 0;
-      if (!content || !toolbar || !toolbarAnchor) return;
+      if (!content || !toolbar) return;
       const top = content.scrollTop;
-      const viewportTop = content.getBoundingClientRect().top;
-      const isSticky = !atScrollEdge(top) && toolbarAnchor.getBoundingClientRect().bottom <= viewportTop + .5;
       const toolbarHeight = toolbar.offsetHeight;
-      if (results) {
-        // Intentionally no dynamic clipPath here: cropping the top of the results area made the
-        // first row of sites look blank whenever the sticky toolbar passed the top edge on scroll.
-      }
       if (!groups) return;
       const manual = manualSelection.current;
       if (manual && Math.abs(manual.top - top) < 1 && sections.some((section) => section.dataset.siteCategory === String(manual.category))) {

@@ -418,8 +418,8 @@ export async function handleNode(req: NextRequest, context: { params: Promise<{ 
         }
         if (path[2] === "key" && method === "DELETE") return json(await sync.revokeSyncKey(sync.deps));
         if (path[2] === "catalog" && method === "GET") {
-          const section = z.union([z.literal("all"), z.literal("self"), z.coerce.number().int().positive()]).optional().parse(req.nextUrl.searchParams.get("section"));
-          const ownerId = section === "all" ? 0 : typeof section === "number" ? section : userId;
+          const section = z.union([z.literal("all"), z.literal("self"), z.literal("first"), z.coerce.number().int().positive()]).optional().parse(req.nextUrl.searchParams.get("section"));
+          const ownerId = section === "all" ? 0 : section === "self" || section === undefined ? userId : section;
           const target = req.nextUrl.searchParams.get("targetUserId");
           const targetUserId = target ? z.coerce.number().int().positive().parse(target) : null;
           return json(await sync.catalogOwners(sync.deps, userId, ownerId, session.key, req.nextUrl.searchParams.get("target"), targetUserId));
