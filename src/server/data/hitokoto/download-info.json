@@ -1,0 +1,70 @@
+{
+  "source": "https://github.com/hitokoto-osc/sentences-bundle",
+  "commit": "be2aa553ba47f44785671b057daee8e178b609a9",
+  "bundle_version": "1.0.1381",
+  "downloaded_at": "2026-11-17T19:08:33.1457074+08:00",
+  "category_count": 12,
+  "sentence_count": 11276.0,
+  "files": [
+    {
+      "file": "bundle/sentences/a.json",
+      "count": 1492,
+      "sha256": "b5d1c732b3be43ea405eddfdf10f2b9dea16ee477849acced3a75725fbd42eae"
+    },
+    {
+      "file": "bundle/sentences/b.json",
+      "count": 111,
+      "sha256": "ab18c480ae7a7c93676b2c60267e5b4f95348e379e8c8986b79e2e95eb2f56b9"
+    },
+    {
+      "file": "bundle/sentences/c.json",
+      "count": 1206,
+      "sha256": "f9fefc0c3b373072131b87fda3e7b026092641ae77f526313334aea7e0bd098b"
+    },
+    {
+      "file": "bundle/sentences/d.json",
+      "count": 2013,
+      "sha256": "a3af088e0f97a49c770a1a838b227234a9eb14ff60ca0362b33d72a215f57f1b"
+    },
+    {
+      "file": "bundle/sentences/e.json",
+      "count": 1491,
+      "sha256": "4dc0e5b651ce5f4097fa2718a6485bd5479a01486562dead4b496d8c72941b91"
+    },
+    {
+      "file": "bundle/sentences/f.json",
+      "count": 1559,
+      "sha256": "00f03d1da766e1bb5fd2748d5dd17956e9578407c5de977772487e3230e8f9a3"
+    },
+    {
+      "file": "bundle/sentences/g.json",
+      "count": 1913,
+      "sha256": "fba62ac339df2eae9ed017870b10e2ec31cdebf9a13a4edd00a719543cbc757d"
+    },
+    {
+      "file": "bundle/sentences/h.json",
+      "count": 198,
+      "sha256": "8939953245144948c305ada34e8bfe96725414148865d98e931d1566167319f2"
+    },
+    {
+      "file": "bundle/sentences/i.json",
+      "count": 754,
+      "sha256": "f3c3a2f103ea9881ca5c7e497f67986addcce67a629e04988a1d8e3cf6b4d576"
+    },
+    {
+      "file": "bundle/sentences/j.json",
+      "count": 139,
+      "sha256": "b0969bb49eaa7594180fc31d19a707bc81843488ec9540abbb23e0afdf272fba"
+    },
+    {
+      "file": "bundle/sentences/k.json",
+      "count": 307,
+      "sha256": "50c3823d06ddcd015ec9d0cf56b211d139e9494d5881c7f471da894c0f71184a"
+    },
+    {
+      "file": "bundle/sentences/l.json",
+      "count": 93,
+      "sha256": "c76f076752c610fc7255f9b955c45fa116c170e85739a21d444632d257dd67bc"
+    }
+  ]
+}

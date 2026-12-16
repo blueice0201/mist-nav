@@ -1,0 +1,9 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "module": "commonjs", "moduleResolution": "node", "noEmit": false,
+    "outDir": ".jobs", "rootDir": "src", "incremental": false, "plugins": []
+  },
+  "include": ["src/server/monitor-cli.ts"],
+  "exclude": ["node_modules", ".next", ".test-build", ".jobs"]
+}
