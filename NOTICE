@@ -1,0 +1,15 @@
+雾屿 Mist
+Copyright 2026 blic (https://github.com/blueice0201)
+
+This product is licensed under the Apache License, Version 2.0.
+See the LICENSE file in the root of this repository.
+
+Third-party notices
+-------------------
+
+src/server/data/hitokoto/
+  Hitokoto sentences bundle
+  https://github.com/hitokoto-osc/sentences-bundle
+  Licensed under the GNU Affero General Public License, version 3.
+  This component is not covered by the Apache License.
+  See src/server/data/hitokoto/LICENSE and src/server/data/hitokoto/README.md.
